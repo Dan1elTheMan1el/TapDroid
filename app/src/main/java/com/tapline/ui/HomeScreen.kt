@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -76,6 +77,7 @@ fun HomeScreen() {
             TopAppBar(
                 title = { Text("Tapline") },
                 actions = {
+                    IconButton(onClick = { Nav.go(Screen.Variables(null)) }) { Icon(Icons.Default.List, "Global variables") }
                     IconButton(onClick = { Nav.go(Screen.Settings) }) { Icon(Icons.Default.Settings, "Settings") }
                 },
             )

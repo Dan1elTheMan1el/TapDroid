@@ -31,6 +31,8 @@ import com.tapline.capture.CaptureBus
 import com.tapline.engine.Detector
 import com.tapline.model.*
 import com.tapline.model.Target
+import com.tapline.expr.*
+import androidx.compose.material.icons.filled.List
 import com.tapline.overlay.OverlayService
 import com.tapline.shell.Shell
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -72,21 +74,50 @@ private fun flatten(list: List<Step>, key: String, depth: Int, prefix: String, o
     }
 }
 
-fun knownVars(steps: List<Step>): List<String> {
+/** Local variable names a macro uses (declared, saved to, or set by steps). */
+fun localNames(m: Macro): List<String> {
     val out = LinkedHashSet<String>()
-    fun walk(l: List<Step>) {
-        for (s in l) when (s) {
-            is Step.SetVar -> out += s.name
-            is Step.RandomPoint -> out += s.name
-            is Step.WaitFor -> if (s.condition.saveVar.isNotBlank()) out += s.condition.saveVar
-            is Step.If -> { if (s.condition.saveVar.isNotBlank()) out += s.condition.saveVar; walk(s.then); walk(s.otherwise) }
-            is Step.Repeat -> walk(s.children)
-            else -> {}
-        }
+    m.vars.forEach { out += it.name }
+    fun add(ref: String) { VarRef.parse(ref)?.let { if (!it.global) out += it.name } }
+    for (s in m.steps.walk()) when (s) {
+        is Step.VarOp -> add(s.target)
+        is Step.SetVar -> add(s.name)
+        is Step.RandomPoint -> add(s.name)
+        is Step.WaitFor -> { add(s.condition.saveVar); (s.condition as? Condition.Text)?.let { add(it.saveTextVar) } }
+        is Step.If -> { add(s.condition.saveVar); (s.condition as? Condition.Text)?.let { add(it.saveTextVar) } }
+        else -> {}
     }
-    walk(steps)
+    LastRun.locals.value[m.id]?.keys?.let { out += it }
     return out.filter { it.isNotBlank() }
 }
+
+fun globalNamesUsed(m: Macro): List<String> {
+    val out = LinkedHashSet<String>(GlobalVars.values.value.keys)
+    fun add(ref: String) { VarRef.parse(ref)?.let { if (it.global) out += it.name } }
+    for (s in m.steps.walk()) when (s) {
+        is Step.VarOp -> add(s.target)
+        is Step.RandomPoint -> add(s.name)
+        is Step.WaitFor -> { add(s.condition.saveVar); (s.condition as? Condition.Text)?.let { add(it.saveTextVar) } }
+        is Step.If -> { add(s.condition.saveVar); (s.condition as? Condition.Text)?.let { add(it.saveTextVar) } }
+        else -> {}
+    }
+    return out.toList()
+}
+
+/** Values for formula previews: last run's locals, else declared starting values; live globals. */
+class PreviewResolver(m: Macro?) : Resolver {
+    private val last = m?.let { LastRun.locals.value[it.id] } ?: emptyMap()
+    private val decl = LinkedHashMap<String, Value>()
+    init {
+        m?.vars?.forEach { d ->
+            runCatching { Expr.eval(d.init, this) }.getOrNull()?.let { decl[d.name] = it }
+        }
+    }
+    override fun get(name: String, global: Boolean): Value? =
+        if (global) GlobalVars.get(name) else last[name] ?: decl[name]
+}
+
+fun formulaContext(m: Macro) = FormulaContext(localNames(m), globalNamesUsed(m), PreviewResolver(m))
 
 /** Starts an on-screen pick. Returns false if prerequisites are missing. */
 fun startPick(ctx: Context, req: CaptureBus.Request): Boolean {
@@ -116,11 +147,12 @@ private fun Condition.withArea(a: Area, file: String?): Condition = when (this) 
         copy(area = a, imageFile = file ?: imageFile)
     }
     is Condition.Text -> copy(area = a, searchMode = if (searchMode == SearchMode.FULL) SearchMode.AREA else searchMode)
+    is Condition.Expr -> this
 }
 
 private fun applyCapture(step: Step, field: String, r: CaptureBus.Result): Step = when (r) {
     is CaptureBus.Result.Point -> {
-        val t = Target.Point(r.pt.x, r.pt.y)
+        val t = Target.Point(r.pt.x.toString(), r.pt.y.toString())
         when (step) {
             is Step.Tap -> step.copy(target = t)
             is Step.LongPress -> step.copy(target = t)
@@ -176,6 +208,7 @@ fun EditorScreen(macroId: String) {
                 },
                 actions = {
                     IconButton(onClick = { renaming = true }) { Icon(Icons.Default.Edit, "Rename") }
+                    IconButton(onClick = { Nav.go(Screen.Variables(macroId)) }) { Icon(Icons.Default.List, "Variables") }
                     IconButton(onClick = { launchButton(ctx, macro) }) { Icon(Icons.Default.PlayArrow, "Show floating button") }
                 },
             )
@@ -252,7 +285,11 @@ fun EditorScreen(macroId: String) {
     editingId?.let { id ->
         val step = macro.steps.findStep(id)
         if (step == null) EditorUi.editingId.value = null
-        else StepEditorDialog(macroId, step, knownVars(macro.steps)) { EditorUi.editingId.value = null }
+        else {
+            val globals by GlobalVars.values.collectAsState()
+            val fctx = remember(macro, globals) { formulaContext(macro) }
+            StepEditorDialog(macroId, step, fctx, macro.steps.labels()) { EditorUi.editingId.value = null }
+        }
     }
 
     if (renaming) {
@@ -268,9 +305,10 @@ fun EditorScreen(macroId: String) {
 }
 
 private fun stepColor(s: Step): Color = when (s) {
-    is Step.Repeat, is Step.If, is Step.Break, is Step.StopMacro -> Color(0xFFFFB74D)
+    is Step.Repeat, is Step.If, is Step.Break, is Step.StopMacro, is Step.GoTo -> Color(0xFFFFB74D)
+    is Step.Label -> Color(0xFFFFFFFF)
     is Step.WaitTime, is Step.WaitFor -> Color(0xFFBA68C8)
-    is Step.SetVar, is Step.RandomPoint -> Color(0xFF9CCC65)
+    is Step.SetVar, is Step.RandomPoint, is Step.VarOp -> Color(0xFF9CCC65)
     is Step.LaunchApp, is Step.Key, is Step.Notify, is Step.Vibrate -> Color(0xFF90A4AE)
     else -> Color(0xFF4FC3F7)
 }
@@ -332,16 +370,20 @@ private fun AddStepSheet(onDismiss: () -> Unit, onPick: (Step) -> Unit) {
             StepChoice("Wait time", "Fixed or random delay") { Step.WaitTime() },
             StepChoice("Wait for image", "Until an image appears") { Step.WaitFor(condition = Condition.Image()) },
             StepChoice("Wait for text", "Until text appears (OCR)") { Step.WaitFor(condition = Condition.Text()) },
+            StepChoice("Wait until", "Until a formula is true") { Step.WaitFor(condition = Condition.Expr()) },
         ),
         "Logic" to listOf(
             StepChoice("Repeat", "Loop the steps inside") { Step.Repeat() },
             StepChoice("If image", "Branch on an image") { Step.If(condition = Condition.Image()) },
             StepChoice("If text", "Branch on text") { Step.If(condition = Condition.Text()) },
+            StepChoice("If", "Branch on a formula") { Step.If(condition = Condition.Expr()) },
+            StepChoice("Label", "A place to jump to") { Step.Label(name = "label" + (1..99).random()) },
+            StepChoice("Go to label", "Jump to a label") { Step.GoTo() },
             StepChoice("Break loop", "Leave the current repeat") { Step.Break() },
             StepChoice("Stop macro", "End here") { Step.StopMacro() },
         ),
         "Variables" to listOf(
-            StepChoice("Set variable", "Point, or another variable + offset") { Step.SetVar() },
+            StepChoice("Variable", "Set, add, list/dict items, clear") { Step.VarOp() },
             StepChoice("Random point", "Random point in an area") { Step.RandomPoint() },
         ),
         "System" to listOf(

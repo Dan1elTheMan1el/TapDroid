@@ -17,6 +17,8 @@ sealed class Screen {
     data object Home : Screen()
     data class Editor(val macroId: String) : Screen()
     data object Settings : Screen()
+    /** macroId null = global variables only */
+    data class Variables(val macroId: String?) : Screen()
 }
 
 object Nav {
@@ -40,6 +42,10 @@ class MainActivity : ComponentActivity() {
                         is Screen.Editor -> {
                             BackHandler { Nav.go(Screen.Home) }
                             EditorScreen(s.macroId)
+                        }
+                        is Screen.Variables -> {
+                            BackHandler { Nav.go(if (s.macroId != null) Screen.Editor(s.macroId) else Screen.Home) }
+                            VariablesScreen(s.macroId)
                         }
                         is Screen.Settings -> {
                             BackHandler { Nav.go(Screen.Home) }

@@ -60,6 +60,7 @@ object Detector {
     suspend fun check(c: Condition, shot: Bitmap, scale: Float): MatchResult? = when (c) {
         is Condition.Image -> matchImage(c, shot, scale)
         is Condition.Text -> matchText(c, shot)
+        is Condition.Expr -> null
     }
 
     private fun loadTemplate(file: String): Mat {
@@ -121,7 +122,7 @@ object Detector {
     }
 
     suspend fun matchText(c: Condition.Text, shot: Bitmap): MatchResult? {
-        if (c.pattern.isEmpty()) return null
+        if (c.pattern.isEmpty() && !c.saveAllText) return null
         val r = searchRect(c, shot.width, shot.height)
         val region = if (r.width() == shot.width && r.height() == shot.height) shot
         else Bitmap.createBitmap(shot, r.left, r.top, r.width(), r.height())
@@ -132,21 +133,26 @@ object Detector {
         fun center(b: Rect?): Pt = if (b == null) Pt(r.centerX(), r.centerY())
         else Pt(r.left + b.centerX(), r.top + b.centerY())
 
+        fun out(m: kotlin.text.MatchResult, b: Rect?): MatchResult {
+            val t = if (c.saveAllText) text.text else m.groupValues.getOrNull(c.textGroup) ?: m.value
+            return MatchResult(center(b), text = t)
+        }
+
         for (block in text.textBlocks) for (line in block.lines) {
             // Prefer a single word/element when the pattern fits in one.
             for (el in line.elements) {
                 val m = rx.find(el.text)
-                if (m != null) return MatchResult(center(el.boundingBox), text = m.value)
+                if (m != null) return out(m, el.boundingBox)
             }
             val m = rx.find(line.text)
-            if (m != null) return MatchResult(center(line.boundingBox), text = m.value)
+            if (m != null) return out(m, line.boundingBox)
         }
         for (block in text.textBlocks) {
             val m = rx.find(block.text)
-            if (m != null) return MatchResult(center(block.boundingBox), text = m.value)
+            if (m != null) return out(m, block.boundingBox)
         }
         val all = rx.find(text.text)
-        if (all != null) return MatchResult(center(null), text = all.value)
+        if (all != null) return out(all, null)
         return null
     }
 

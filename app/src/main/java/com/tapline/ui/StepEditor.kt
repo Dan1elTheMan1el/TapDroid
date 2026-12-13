@@ -33,13 +33,14 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 @Composable
-fun StepEditorDialog(macroId: String, step: Step, vars: List<String>, onClose: () -> Unit) {
+fun StepEditorDialog(macroId: String, step: Step, fctx: FormulaContext, labels: List<String>, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val update: (Step) -> Unit = { new -> editMacro(macroId) { it.updateStep(step.id) { new } } }
     fun pick(field: String, kind: CaptureBus.Kind, saveImage: Boolean = false) {
         startPick(ctx, CaptureBus.Request(macroId, step.id, field, kind, saveImage))
     }
 
+    CompositionLocalProvider(LocalFormula provides fctx) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             shape = MaterialTheme.shapes.large,
@@ -57,68 +58,85 @@ fun StepEditorDialog(macroId: String, step: Step, vars: List<String>, onClose: (
                 ) {
                     when (step) {
                         is Step.Repeat -> {
-                            IntField("Times (0 = forever)", step.count, Modifier.fillMaxWidth()) { update(step.copy(count = it)) }
+                            DynField("Times (0 = forever)", step.count) { update(step.copy(count = it)) }
                             Hint("Add the steps to repeat under this block in the list. Use \"Break loop\" inside to exit early.")
                         }
                         is Step.Tap -> {
-                            TargetEditor(step.target, vars, onPick = { pick("target", CaptureBus.Kind.POINT) }) { update(step.copy(target = it)) }
-                            IntField("Hold (ms)", step.holdMs, Modifier.fillMaxWidth()) { update(step.copy(holdMs = it)) }
+                            TargetEditor(step.target, onPick = { pick("target", CaptureBus.Kind.POINT) }) { update(step.copy(target = it)) }
+                            DynField("Hold (ms)", step.holdMs) { update(step.copy(holdMs = it)) }
                         }
                         is Step.LongPress -> {
-                            TargetEditor(step.target, vars, onPick = { pick("target", CaptureBus.Kind.POINT) }) { update(step.copy(target = it)) }
-                            IntField("Duration (ms)", step.durationMs, Modifier.fillMaxWidth()) { update(step.copy(durationMs = it)) }
+                            TargetEditor(step.target, onPick = { pick("target", CaptureBus.Kind.POINT) }) { update(step.copy(target = it)) }
+                            DynField("Duration (ms)", step.durationMs) { update(step.copy(durationMs = it)) }
                         }
                         is Step.Swipe -> {
                             SectionLabel("From")
-                            TargetEditor(step.from, vars, onPick = { pick("from", CaptureBus.Kind.POINT) }) { update(step.copy(from = it)) }
+                            TargetEditor(step.from, onPick = { pick("from", CaptureBus.Kind.POINT) }) { update(step.copy(from = it)) }
                             SectionLabel("To")
-                            TargetEditor(step.to, vars, onPick = { pick("to", CaptureBus.Kind.POINT) }) { update(step.copy(to = it)) }
-                            IntField("Duration (ms)", step.durationMs, Modifier.fillMaxWidth()) { update(step.copy(durationMs = it)) }
+                            TargetEditor(step.to, onPick = { pick("to", CaptureBus.Kind.POINT) }) { update(step.copy(to = it)) }
+                            DynField("Duration (ms)", step.durationMs) { update(step.copy(durationMs = it)) }
                         }
-                        is Step.Gesture -> GestureEditor(step, vars, update,
+                        is Step.Gesture -> GestureEditor(step, update,
                             onRecord = { pick("gesture", CaptureBus.Kind.GESTURE) },
                             onPickOrigin = { pick("origin", CaptureBus.Kind.POINT) })
                         is Step.WaitTime -> {
-                            IntField("Wait (ms)", step.ms, Modifier.fillMaxWidth()) { update(step.copy(ms = it)) }
-                            IntField("Random up to (ms, 0 = fixed)", step.maxMs, Modifier.fillMaxWidth()) { update(step.copy(maxMs = it)) }
+                            DynField("Wait (ms)", step.ms) { update(step.copy(ms = it)) }
+                            DynField("Random up to (ms, 0 = fixed)", step.maxMs) { update(step.copy(maxMs = it)) }
                         }
                         is Step.WaitFor -> {
-                            ConditionEditor(step.condition, vars, { update(step.copy(condition = it)) }) { saveImage ->
+                            ConditionEditor(step.condition, { update(step.copy(condition = it)) }) { saveImage ->
                                 pick("cond", CaptureBus.Kind.AREA, saveImage)
                             }
                             SectionLabel("Timing")
-                            IntField("Timeout (ms, 0 = wait forever)", step.timeoutMs, Modifier.fillMaxWidth()) { update(step.copy(timeoutMs = it)) }
-                            if (step.timeoutMs > 0) {
+                            DynField("Timeout (ms, 0 = wait forever)", step.timeoutMs) { update(step.copy(timeoutMs = it)) }
+                            if (step.timeoutMs.trim() != "0") {
                                 Text("On timeout")
                                 ChipRow(OnTimeout.entries, step.onTimeout, { it.label }) { update(step.copy(onTimeout = it)) }
                             }
-                            IntField("Check every (ms)", step.pollMs, Modifier.fillMaxWidth()) { update(step.copy(pollMs = it)) }
+                            DynField("Check every (ms)", step.pollMs) { update(step.copy(pollMs = it)) }
                         }
                         is Step.If -> {
-                            ConditionEditor(step.condition, vars, { update(step.copy(condition = it)) }) { saveImage ->
+                            ConditionEditor(step.condition, { update(step.copy(condition = it)) }) { saveImage ->
                                 pick("cond", CaptureBus.Kind.AREA, saveImage)
                             }
                             SectionLabel("Timing")
-                            IntField("Keep checking for (ms, 0 = check once)", step.waitMs, Modifier.fillMaxWidth()) { update(step.copy(waitMs = it)) }
+                            DynField("Keep checking for (ms, 0 = check once)", step.waitMs) { update(step.copy(waitMs = it)) }
                             Hint("Add steps under Then / Else in the list.")
                         }
+                        is Step.VarOp -> VarOpEditor(step, update)
                         is Step.SetVar -> {
-                            VarNameField("Variable name", step.name, vars) { update(step.copy(name = it)) }
+                            VarRefField("Variable", step.name) { update(step.copy(name = it)) }
                             SectionLabel("Value")
-                            TargetEditor(step.value, vars.filter { it != step.name } + listOf(step.name).filter { it.isNotBlank() },
-                                onPick = { pick("value", CaptureBus.Kind.POINT) }) { update(step.copy(value = it)) }
-                            Hint("Pick \"Variable\" with an offset to make \$name = \$other + (dx, dy). Using the same name offsets it in place.")
+                            TargetEditor(step.value, onPick = { pick("value", CaptureBus.Kind.POINT) }) { update(step.copy(value = it)) }
+                            Hint("Older step type. The \"Variable\" step can do this and more.")
                         }
                         is Step.RandomPoint -> {
-                            VarNameField("Variable name", step.name, vars) { update(step.copy(name = it)) }
+                            VarRefField("Save to variable", step.name) { update(step.copy(name = it)) }
                             SectionLabel("Area")
                             Text(step.area?.toString() ?: "No area selected")
                             OutlinedButton(onClick = { pick("area", CaptureBus.Kind.AREA) }) { Text("Select area on screen") }
                         }
+                        is Step.Label -> {
+                            TextField1("Label name", step.name) { update(step.copy(name = it.trim())) }
+                            if (labels.count { it == step.name } > 1) {
+                                Text("Another label has this name; Go to will use the first one it finds.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Hint("Go to label steps jump here, from anywhere in the macro.")
+                        }
+                        is Step.GoTo -> {
+                            DynTextField("Label", step.label) { update(step.copy(label = it)) }
+                            if (labels.isNotEmpty()) {
+                                ChipRow(labels.distinct(), step.label, { it }) { update(step.copy(label = it)) }
+                            } else Hint("Add a Label step first.")
+                            if (!Expr_hasDynamic(step.label) && step.label.isNotBlank() && step.label !in labels) {
+                                Text("No label named \"${step.label}\" yet", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Hint("Jumping into a repeat or if block starts inside it. Use {formula} in the name to pick a label at run time.")
+                        }
                         is Step.LaunchApp -> AppPickerField(step) { pkg, label -> update(step.copy(packageName = pkg, label = label)) }
                         is Step.Key -> ChipRow(SysKey.entries, step.key, { it.label }) { update(step.copy(key = it)) }
-                        is Step.Notify -> TextField1("Text", step.text) { update(step.copy(text = it)) }
-                        is Step.Vibrate -> IntField("Duration (ms)", step.ms, Modifier.fillMaxWidth()) { update(step.copy(ms = it)) }
+                        is Step.Notify -> DynTextField("Text", step.text, singleLine = false) { update(step.copy(text = it)) }
+                        is Step.Vibrate -> DynField("Duration (ms)", step.ms) { update(step.copy(ms = it)) }
                         is Step.Break -> Hint("Exits the innermost Repeat block and continues after it.")
                         is Step.StopMacro -> Hint("Ends the macro when reached.")
                     }
@@ -126,51 +144,82 @@ fun StepEditorDialog(macroId: String, step: Step, vars: List<String>, onClose: (
             }
         }
     }
+    }
 }
+
+private fun Expr_hasDynamic(s: String) = com.tapline.expr.Expr.hasDynamic(s)
 
 @Composable
 private fun Hint(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun VarNameField(label: String, value: String, vars: List<String>, onChange: (String) -> Unit) {
-    TextField1(label, value) { onChange(it.filter { c -> c.isLetterOrDigit() || c == '_' }) }
-    val others = vars.filter { it != value }
-    if (others.isNotEmpty()) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            others.forEach { v -> AssistChip(onClick = { onChange(v) }, label = { Text("\$$v") }) }
-        }
+private fun VarOpEditor(step: Step.VarOp, update: (Step) -> Unit) {
+    VarRefField("Variable", step.target) { update(step.copy(target = it)) }
+    SectionLabel("Action")
+    ChipRow(VarOpKind.entries, step.op, { it.label }) { update(step.copy(op = it)) }
+    if (step.op == VarOpKind.PUT || step.op == VarOpKind.REMOVE) {
+        DynField("Index (list) or key (dict)", step.key) { update(step.copy(key = it)) }
     }
+    if (step.op in setOf(VarOpKind.SET, VarOpKind.ADD, VarOpKind.APPEND, VarOpKind.PUT)) {
+        DynField("Value", step.value) { update(step.copy(value = it)) }
+    }
+    Hint(
+        when (step.op) {
+            VarOpKind.SET -> "Value is a formula: 5, \"text\", [1, 2], {\"k\": 1}, point(100, 200), \$a + 1 ..."
+            VarOpKind.ADD -> "Numbers add, text joins, lists get the item appended, points add x/y."
+            VarOpKind.APPEND -> "Adds the value to the end of a list (creates the list if the variable isn't set)."
+            VarOpKind.PUT -> "Lists: index 0 is the first item; an index equal to the length appends. Dicts: sets the key (creates the dict if needed)."
+            VarOpKind.REMOVE -> "Removes the list item at the index, or the dict key."
+            VarOpKind.CLEAR -> "Empties a list/dict/text, or sets a number to 0."
+            VarOpKind.DELETE -> "Removes the variable entirely."
+        }
+    )
 }
 
 @Composable
-fun TargetEditor(target: Target, vars: List<String>, showVarOffset: Boolean = true, onPick: (() -> Unit)?, onChange: (Target) -> Unit) {
+fun TargetEditor(target: Target, showVarOffset: Boolean = true, onPick: (() -> Unit)?, onChange: (Target) -> Unit) {
+    val fctx = LocalFormula.current
     val isVar = target is Target.Var
     ChipRow(listOf(false, true), isVar, { if (it) "Variable" else "Point" }) { wantVar ->
-        if (wantVar != isVar) onChange(if (wantVar) Target.Var(vars.firstOrNull() ?: "p") else Target.Point())
+        if (wantVar != isVar) onChange(
+            if (wantVar) Target.Var(fctx.locals.firstOrNull()?.let { "\$$it" } ?: fctx.globals.firstOrNull()?.let { "\$\$$it" } ?: "\$p")
+            else Target.Point()
+        )
     }
     when (target) {
         is Target.Point -> {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                IntField("X", target.x, Modifier.weight(1f)) { onChange(target.copy(x = it)) }
-                IntField("Y", target.y, Modifier.weight(1f)) { onChange(target.copy(y = it)) }
+                DynField("X", target.x, Modifier.weight(1f)) { onChange(target.copy(x = it)) }
+                DynField("Y", target.y, Modifier.weight(1f)) { onChange(target.copy(y = it)) }
             }
             if (onPick != null) OutlinedButton(onClick = onPick) { Text("Pick on screen") }
         }
         is Target.Var -> {
-            VarNameField("Variable", target.name, vars) { onChange(target.copy(name = it)) }
+            PointVarField(target.name) { onChange(target.copy(name = it)) }
             if (showVarOffset) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                IntField("Offset X", target.dx, Modifier.weight(1f), allowNegative = true) { onChange(target.copy(dx = it)) }
-                IntField("Offset Y", target.dy, Modifier.weight(1f), allowNegative = true) { onChange(target.copy(dy = it)) }
+                DynField("Offset X", target.dx, Modifier.weight(1f)) { onChange(target.copy(dx = it)) }
+                DynField("Offset Y", target.dy, Modifier.weight(1f)) { onChange(target.copy(dy = it)) }
             }
         }
     }
 }
 
+/** A point-valued expression, usually just a variable ($pos, $$home, $list[2]). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ConditionEditor(c: Condition, vars: List<String>, onChange: (Condition) -> Unit, onPickArea: (saveImage: Boolean) -> Unit) {
+private fun PointVarField(value: String, onChange: (String) -> Unit) {
+    val fctx = LocalFormula.current
+    DynField("Point variable or formula", value) { onChange(it) }
+    val chips = fctx.locals.map { "\$$it" } + fctx.globals.map { "\$\$$it" }
+    if (chips.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        chips.filter { it != value.trim() }.forEach { v -> AssistChip(onClick = { onChange(v) }, label = { Text(v) }) }
+    }
+}
+
+@Composable
+private fun ConditionEditor(c: Condition, onChange: (Condition) -> Unit, onPickArea: (saveImage: Boolean) -> Unit) {
     when (c) {
         is Condition.Image -> {
             SectionLabel("Image")
@@ -194,13 +243,14 @@ private fun ConditionEditor(c: Condition, vars: List<String>, onChange: (Conditi
             SliderRow("Match threshold", c.threshold, 0.5f..0.99f, format = { "%.2f".format(it) }) {
                 onChange(c.copy(threshold = (it * 100).roundToInt() / 100f))
             }
-            VarNameField("Save match center to variable (optional)", c.saveVar, vars) { onChange(c.copy(saveVar = it)) }
+            SectionLabel("Save")
+            VarRefField("Match center to variable (optional)", c.saveVar, optional = true) { onChange(c.copy(saveVar = it)) }
         }
         is Condition.Text -> {
             SectionLabel("Text")
-            TextField1(if (c.regex) "Regex" else "Text to find", c.pattern) { onChange(c.copy(pattern = it)) }
+            DynTextField(if (c.regex) "Regex" else "Text to find", c.pattern) { onChange(c.copy(pattern = it)) }
             val regexError = remember(c.pattern, c.regex) {
-                if (c.regex) runCatching { Regex(c.pattern) }.exceptionOrNull()?.message else null
+                if (c.regex && !Expr_hasDynamic(c.pattern)) runCatching { Regex(c.pattern) }.exceptionOrNull()?.message else null
             }
             if (regexError != null) Text("Invalid regex", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             SwitchRow("Regex", c.regex) { onChange(c.copy(regex = it)) }
@@ -222,16 +272,31 @@ private fun ConditionEditor(c: Condition, vars: List<String>, onChange: (Conditi
                     }
                 }
             }
-            VarNameField("Save text position to variable (optional)", c.saveVar, vars) { onChange(c.copy(saveVar = it)) }
+            SectionLabel("Save")
+            VarRefField("Text to variable (optional)", c.saveTextVar, optional = true) { onChange(c.copy(saveTextVar = it)) }
+            if (c.saveTextVar.isNotBlank()) {
+                SwitchRow("Save all text in the area", c.saveAllText, sub = "Off: only the matched part") { onChange(c.copy(saveAllText = it)) }
+                if (!c.saveAllText && c.regex) {
+                    IntField("Regex group (0 = whole match)", c.textGroup, Modifier.fillMaxWidth()) { onChange(c.copy(textGroup = it)) }
+                }
+                if (c.saveAllText) Hint("Leave the text empty to grab whatever text is there.")
+            }
+            VarRefField("Text position to variable (optional)", c.saveVar, optional = true) { onChange(c.copy(saveVar = it)) }
+        }
+        is Condition.Expr -> {
+            SectionLabel("Condition")
+            DynField("Formula (true when not 0 / not empty)", c.expr) { onChange(c.copy(expr = it)) }
+            Hint("Examples: \$count >= 10,  \$\$mode == \"farm\",  contains(\$seen, \$name),  len(\$list) > 0")
         }
     }
 }
 
 @Composable
 private fun GestureEditor(
-    step: Step.Gesture, vars: List<String>, update: (Step) -> Unit,
+    step: Step.Gesture, update: (Step) -> Unit,
     onRecord: () -> Unit, onPickOrigin: () -> Unit,
 ) {
+    val fctx = LocalFormula.current
     SectionLabel("Recording")
     if (step.strokes.isEmpty()) {
         Text("Nothing recorded yet", color = MaterialTheme.colorScheme.tertiary)
@@ -250,18 +315,27 @@ private fun GestureEditor(
             step.copy(
                 origin = when (it) {
                     0 -> null
-                    1 -> step.recordedOrigin?.let { o -> Target.Point(o.x, o.y) } ?: Target.Point()
-                    else -> Target.Var(vars.firstOrNull() ?: "p")
+                    1 -> step.recordedOrigin?.let { o -> Target.Point(o.x.toString(), o.y.toString()) } ?: Target.Point()
+                    else -> Target.Var(fctx.locals.firstOrNull()?.let { n -> "\$$n" } ?: "\$p")
                 }
             )
         )
     }
     step.origin?.let { o ->
-        TargetEditor(o, vars, showVarOffset = false, onPick = onPickOrigin) { update(step.copy(origin = it)) }
+        when (o) {
+            is Target.Point -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DynField("X", o.x, Modifier.weight(1f)) { update(step.copy(origin = o.copy(x = it))) }
+                    DynField("Y", o.y, Modifier.weight(1f)) { update(step.copy(origin = o.copy(y = it))) }
+                }
+                OutlinedButton(onClick = onPickOrigin) { Text("Pick on screen") }
+            }
+            is Target.Var -> PointVarField(o.name) { update(step.copy(origin = o.copy(name = it))) }
+        }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        IntField("Offset X", step.offX, Modifier.weight(1f), allowNegative = true) { update(step.copy(offX = it)) }
-        IntField("Offset Y", step.offY, Modifier.weight(1f), allowNegative = true) { update(step.copy(offY = it)) }
+        DynField("Offset X", step.offX, Modifier.weight(1f)) { update(step.copy(offX = it)) }
+        DynField("Offset Y", step.offY, Modifier.weight(1f)) { update(step.copy(offY = it)) }
     }
     SliderRow("Speed", step.speed, 0.25f..4f, format = { "%.2fx".format(it) }) {
         update(step.copy(speed = (it * 4).roundToInt() / 4f))
@@ -302,8 +376,8 @@ private data class AppEntry(val label: String, val pkg: String)
 private fun AppPickerField(step: Step.LaunchApp, onPick: (String, String) -> Unit) {
     val ctx = LocalContext.current
     var open by remember { mutableStateOf(false) }
-    Text(if (step.packageName.isBlank()) "No app chosen" else "${step.label}\n${step.packageName}")
-    OutlinedButton(onClick = { open = true }) { Text("Choose app") }
+    OutlinedButton(onClick = { open = true }) { Text(if (step.label.isBlank()) "Choose app" else step.label) }
+    DynTextField("Package name", step.packageName) { onPick(it, if (it == step.packageName) step.label else "") }
     if (open) {
         val apps = remember {
             val pm = ctx.packageManager

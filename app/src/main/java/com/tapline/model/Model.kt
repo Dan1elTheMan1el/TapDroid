@@ -1,10 +1,17 @@
 package com.tapline.model
 
+import com.tapline.expr.VarRef
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.util.UUID
 
 fun newId(): String = UUID.randomUUID().toString().substring(0, 8)
+
+/*
+ * Fields typed String hold expressions (numeric fields, e.g. "40" or "$i * 2")
+ * or templates (text fields, e.g. "Found {$n}"). Older macros stored ints there;
+ * the lenient JSON reader turns those into strings.
+ */
 
 @Serializable
 data class Macro(
@@ -12,7 +19,12 @@ data class Macro(
     val name: String = "New macro",
     val steps: List<Step> = emptyList(),
     val updated: Long = System.currentTimeMillis(),
+    /** Local variables and their starting values (expression source). Reset at the start of every run. */
+    val vars: List<VarDecl> = emptyList(),
 )
+
+@Serializable
+data class VarDecl(val name: String, val init: String = "0")
 
 @Serializable
 data class Pt(val x: Int, val y: Int)
@@ -22,24 +34,28 @@ data class Area(val x: Int, val y: Int, val w: Int, val h: Int) {
     override fun toString() = "($x, $y) ${w}x$h"
 }
 
+/** A bare identifier means a local variable, for macros saved before $ / $$ prefixes. */
+fun varSource(ref: String): String = ref.trim().let { if (VarRef.isIdent(it)) "\$" + it else it }
+
+private fun offs(dx: String, dy: String): String {
+    fun z(s: String) = s.isBlank() || s.trim() == "0"
+    return if (z(dx) && z(dy)) "" else " + ($dx, $dy)"
+}
+
 @Serializable
 sealed class Target {
     @Serializable @SerialName("point")
-    data class Point(val x: Int = 0, val y: Int = 0) : Target()
+    data class Point(val x: String = "0", val y: String = "0") : Target()
 
+    /** [name] is an expression that gives a point, normally "$var" or "$$var". */
     @Serializable @SerialName("var")
-    data class Var(val name: String = "", val dx: Int = 0, val dy: Int = 0) : Target()
+    data class Var(val name: String = "\$p", val dx: String = "0", val dy: String = "0") : Target()
 
     fun label(): String = when (this) {
         is Point -> "($x, $y)"
-        is Var -> buildString {
-            append("\$${name.ifBlank { "?" }}")
-            if (dx != 0 || dy != 0) append(" ${signed(dx)}, ${signed(dy)}")
-        }
+        is Var -> varSource(name.ifBlank { "?" }) + offs(dx, dy)
     }
 }
-
-private fun signed(v: Int) = if (v >= 0) "+$v" else "$v"
 
 enum class SearchMode(val label: String) {
     AREA("Only that area"), EXPANDED("Area enlarged"), FULL("Entire screen")
@@ -56,6 +72,7 @@ sealed class Condition {
     abstract val area: Area?
     abstract val searchMode: SearchMode
     abstract val expandPct: Int
+    /** Variable (e.g. "$pos" or "$$pos") that receives the match center. */
     abstract val saveVar: String
 
     @Serializable @SerialName("image")
@@ -70,6 +87,7 @@ sealed class Condition {
 
     @Serializable @SerialName("text")
     data class Text(
+        /** Template: may contain {expressions}. */
         val pattern: String = "",
         val regex: Boolean = false,
         val ignoreCase: Boolean = true,
@@ -77,17 +95,34 @@ sealed class Condition {
         override val searchMode: SearchMode = SearchMode.FULL,
         override val expandPct: Int = 50,
         override val saveVar: String = "",
+        /** Variable that receives the recognized text. */
+        val saveTextVar: String = "",
+        /** 0 = whole match, n = regex group n. */
+        val textGroup: Int = 0,
+        /** Save all text in the area instead of just the match. */
+        val saveAllText: Boolean = false,
+    ) : Condition()
+
+    @Serializable @SerialName("expr")
+    data class Expr(
+        val expr: String = "",
+        override val area: Area? = null,
+        override val searchMode: SearchMode = SearchMode.FULL,
+        override val expandPct: Int = 0,
+        override val saveVar: String = "",
     ) : Condition()
 
     fun label(): String = when (this) {
         is Image -> if (imageFile == null) "image (not captured)" else "image"
         is Text -> if (regex) "text /$pattern/" else "text \"$pattern\""
+        is Expr -> expr.ifBlank { "(no condition)" }
     }
 
     fun whereLabel(): String = when {
-        area == null || searchMode == SearchMode.FULL -> "entire screen"
-        searchMode == SearchMode.AREA -> "area"
-        else -> "area +$expandPct%"
+        this is Expr -> ""
+        area == null || searchMode == SearchMode.FULL -> " in entire screen"
+        searchMode == SearchMode.AREA -> " in area"
+        else -> " in area +$expandPct%"
     }
 }
 
@@ -97,25 +132,29 @@ data class GP(val t: Long, val x: Float, val y: Float)
 @Serializable
 data class Stroke(val points: List<GP>)
 
+enum class VarOpKind(val label: String) {
+    SET("Set"), ADD("Add to"), APPEND("Append to list"), PUT("Set item"), REMOVE("Remove item"), CLEAR("Clear"), DELETE("Delete"),
+}
+
 @Serializable
 sealed class Step {
     abstract val id: String
 
     @Serializable @SerialName("repeat")
-    data class Repeat(override val id: String = newId(), val count: Int = 2, val children: List<Step> = emptyList()) : Step()
+    data class Repeat(override val id: String = newId(), val count: String = "2", val children: List<Step> = emptyList()) : Step()
 
     @Serializable @SerialName("tap")
-    data class Tap(override val id: String = newId(), val target: Target = Target.Point(), val holdMs: Int = 40) : Step()
+    data class Tap(override val id: String = newId(), val target: Target = Target.Point(), val holdMs: String = "40") : Step()
 
     @Serializable @SerialName("longpress")
-    data class LongPress(override val id: String = newId(), val target: Target = Target.Point(), val durationMs: Int = 700) : Step()
+    data class LongPress(override val id: String = newId(), val target: Target = Target.Point(), val durationMs: String = "700") : Step()
 
     @Serializable @SerialName("swipe")
     data class Swipe(
         override val id: String = newId(),
         val from: Target = Target.Point(),
         val to: Target = Target.Point(),
-        val durationMs: Int = 300,
+        val durationMs: String = "300",
     ) : Step()
 
     @Serializable @SerialName("gesture")
@@ -125,21 +164,21 @@ sealed class Step {
         val recordedOrigin: Pt? = null,
         /** null = play at the recorded position */
         val origin: Target? = null,
-        val offX: Int = 0,
-        val offY: Int = 0,
+        val offX: String = "0",
+        val offY: String = "0",
         val speed: Float = 1f,
     ) : Step()
 
     @Serializable @SerialName("wait")
-    data class WaitTime(override val id: String = newId(), val ms: Int = 1000, val maxMs: Int = 0) : Step()
+    data class WaitTime(override val id: String = newId(), val ms: String = "1000", val maxMs: String = "0") : Step()
 
     @Serializable @SerialName("waitfor")
     data class WaitFor(
         override val id: String = newId(),
         val condition: Condition = Condition.Image(),
-        val timeoutMs: Int = 0,
+        val timeoutMs: String = "0",
         val onTimeout: OnTimeout = OnTimeout.STOP,
-        val pollMs: Int = 400,
+        val pollMs: String = "400",
     ) : Step()
 
     @Serializable @SerialName("if")
@@ -147,16 +186,33 @@ sealed class Step {
         override val id: String = newId(),
         val condition: Condition = Condition.Image(),
         /** 0 = check once; otherwise keep checking up to this long */
-        val waitMs: Int = 0,
+        val waitMs: String = "0",
         val then: List<Step> = emptyList(),
         val otherwise: List<Step> = emptyList(),
     ) : Step()
 
+    /** Variable action: set, add, list/dict item edits, clear, delete. */
+    @Serializable @SerialName("var")
+    data class VarOp(
+        override val id: String = newId(),
+        val target: String = "\$x",
+        val op: VarOpKind = VarOpKind.SET,
+        val key: String = "",
+        val value: String = "0",
+    ) : Step()
+
+    /** Legacy (v0.1) point-only set; still runs, no longer offered in the add menu. */
     @Serializable @SerialName("setvar")
     data class SetVar(override val id: String = newId(), val name: String = "p", val value: Target = Target.Point()) : Step()
 
     @Serializable @SerialName("randpoint")
-    data class RandomPoint(override val id: String = newId(), val name: String = "p", val area: Area? = null) : Step()
+    data class RandomPoint(override val id: String = newId(), val name: String = "\$p", val area: Area? = null) : Step()
+
+    @Serializable @SerialName("label")
+    data class Label(override val id: String = newId(), val name: String = "start") : Step()
+
+    @Serializable @SerialName("goto")
+    data class GoTo(override val id: String = newId(), val label: String = "start") : Step()
 
     @Serializable @SerialName("launch")
     data class LaunchApp(override val id: String = newId(), val packageName: String = "", val label: String = "") : Step()
@@ -168,7 +224,7 @@ sealed class Step {
     data class Notify(override val id: String = newId(), val text: String = "Macro reached this step") : Step()
 
     @Serializable @SerialName("vibrate")
-    data class Vibrate(override val id: String = newId(), val ms: Int = 200) : Step()
+    data class Vibrate(override val id: String = newId(), val ms: String = "200") : Step()
 
     @Serializable @SerialName("break")
     data class Break(override val id: String = newId()) : Step()
@@ -177,16 +233,19 @@ sealed class Step {
     data class StopMacro(override val id: String = newId()) : Step()
 
     fun title(): String = when (this) {
-        is Repeat -> if (count <= 0) "Repeat forever" else "Repeat $count times"
+        is Repeat -> if (count.trim() == "0") "Repeat forever" else if (count.trim().toIntOrNull() != null) "Repeat $count times" else "Repeat"
         is Tap -> "Tap"
         is LongPress -> "Long press"
         is Swipe -> "Swipe"
         is Gesture -> "Play gesture"
         is WaitTime -> "Wait"
-        is WaitFor -> if (condition is Condition.Image) "Wait for image" else "Wait for text"
-        is If -> if (condition is Condition.Image) "If image" else "If text"
+        is WaitFor -> when (condition) { is Condition.Image -> "Wait for image"; is Condition.Text -> "Wait for text"; is Condition.Expr -> "Wait until" }
+        is If -> when (condition) { is Condition.Image -> "If image"; is Condition.Text -> "If text"; is Condition.Expr -> "If" }
+        is VarOp -> "Variable"
         is SetVar -> "Set variable"
         is RandomPoint -> "Random point"
+        is Label -> "Label"
+        is GoTo -> "Go to label"
         is LaunchApp -> "Launch app"
         is Key -> "Press key"
         is Notify -> "Notify"
@@ -196,28 +255,41 @@ sealed class Step {
     }
 
     fun summary(): String = when (this) {
-        is Repeat -> "${children.size} steps inside"
+        is Repeat -> (if (count.trim().toIntOrNull() == null) "$count times, " else "") + "${children.size} steps inside"
         is Tap -> target.label()
         is LongPress -> "${target.label()} for ${durationMs}ms"
         is Swipe -> "${from.label()} to ${to.label()}, ${durationMs}ms"
         is Gesture -> if (strokes.isEmpty()) "Not recorded" else {
             val where = origin?.label() ?: "recorded position"
-            val off = if (offX != 0 || offY != 0) " offset ($offX, $offY)" else ""
-            "${strokes.size} strokes at $where$off" + if (speed != 1f) ", ${speed}x" else ""
+            "${strokes.size} strokes at $where${offs(offX, offY)}" + if (speed != 1f) ", ${speed}x" else ""
         }
-        is WaitTime -> if (maxMs > ms) "$ms to $maxMs ms" else "$ms ms"
+        is WaitTime -> if (maxMs.trim() != "0" && maxMs.isNotBlank()) "$ms to $maxMs ms" else "$ms ms"
         is WaitFor -> buildString {
-            append(condition.label()); append(" in "); append(condition.whereLabel())
-            append(if (timeoutMs > 0) ", timeout ${timeoutMs / 1000.0}s" else ", no timeout")
-            if (condition.saveVar.isNotBlank()) append(" -> \$${condition.saveVar}")
+            append(condition.label()); append(condition.whereLabel())
+            append(if (timeoutMs.trim() != "0") ", timeout $timeoutMs ms" else ", no timeout")
+            appendSaves(condition)
         }
         is If -> buildString {
-            append(condition.label()); append(" in "); append(condition.whereLabel())
-            if (waitMs > 0) append(", up to ${waitMs / 1000.0}s")
-            if (condition.saveVar.isNotBlank()) append(" -> \$${condition.saveVar}")
+            append(condition.label()); append(condition.whereLabel())
+            if (waitMs.trim() != "0") append(", up to $waitMs ms")
+            appendSaves(condition)
         }
-        is SetVar -> "\$$name = ${value.label()}"
-        is RandomPoint -> "\$$name in ${area ?: "(no area)"}"
+        is VarOp -> {
+            val t = varSource(target)
+            when (op) {
+                VarOpKind.SET -> "$t = $value"
+                VarOpKind.ADD -> "$t += $value"
+                VarOpKind.APPEND -> "append $value to $t"
+                VarOpKind.PUT -> "$t[$key] = $value"
+                VarOpKind.REMOVE -> "remove $t[$key]"
+                VarOpKind.CLEAR -> "clear $t"
+                VarOpKind.DELETE -> "delete $t"
+            }
+        }
+        is SetVar -> "${varSource(name)} = ${value.label()}"
+        is RandomPoint -> "${varSource(name)} in ${area ?: "(no area)"}"
+        is Label -> name
+        is GoTo -> label
         is LaunchApp -> label.ifBlank { packageName.ifBlank { "(none)" } }
         is Key -> key.label
         is Notify -> text
@@ -236,8 +308,11 @@ sealed class Step {
         is Gesture -> copy(id = newId())
         is WaitTime -> copy(id = newId())
         is WaitFor -> copy(id = newId())
+        is VarOp -> copy(id = newId())
         is SetVar -> copy(id = newId())
         is RandomPoint -> copy(id = newId())
+        is Label -> copy(id = newId())
+        is GoTo -> copy(id = newId())
         is LaunchApp -> copy(id = newId())
         is Key -> copy(id = newId())
         is Notify -> copy(id = newId())
@@ -245,6 +320,11 @@ sealed class Step {
         is Break -> copy(id = newId())
         is StopMacro -> copy(id = newId())
     }
+}
+
+private fun StringBuilder.appendSaves(c: Condition) {
+    if (c.saveVar.isNotBlank()) append(", pos -> ${varSource(c.saveVar)}")
+    if (c is Condition.Text && c.saveTextVar.isNotBlank()) append(", text -> ${varSource(c.saveTextVar)}")
 }
 
 /* ---------- Tree helpers. A list is addressed by a key: "root", "<id>/children", "<id>/then", "<id>/else" ---------- */
@@ -286,32 +366,38 @@ fun List<Step>.duplicateStep(id: String): List<Step> = rebuild(this, ROOT) { _, 
 fun List<Step>.updateStep(id: String, f: (Step) -> Step): List<Step> =
     rebuild(this, ROOT) { _, l -> l.map { if (it.id == id) f(it) else it } }
 
+fun Step.childLists(): List<List<Step>> = when (this) {
+    is Step.Repeat -> listOf(children)
+    is Step.If -> listOf(then, otherwise)
+    else -> emptyList()
+}
+
 fun List<Step>.findStep(id: String): Step? {
     for (s in this) {
         if (s.id == id) return s
-        val inner = when (s) {
-            is Step.Repeat -> s.children.findStep(id)
-            is Step.If -> s.then.findStep(id) ?: s.otherwise.findStep(id)
-            else -> null
-        }
-        if (inner != null) return inner
+        for (l in s.childLists()) l.findStep(id)?.let { return it }
     }
     return null
 }
 
-fun List<Step>.countAll(): Int = sumOf {
-    1 + when (it) {
-        is Step.Repeat -> it.children.countAll()
-        is Step.If -> it.then.countAll() + it.otherwise.countAll()
-        else -> 0
+fun List<Step>.countAll(): Int = sumOf { 1 + it.childLists().sumOf { l -> l.countAll() } }
+
+fun List<Step>.walk(): Sequence<Step> = sequence {
+    for (s in this@walk) {
+        yield(s)
+        for (l in s.childLists()) yieldAll(l.walk())
     }
 }
 
-fun List<Step>.allImageFiles(): List<String> = flatMap {
+fun Step.containsLabel(name: String): Boolean =
+    (this is Step.Label && this.name == name) || childLists().any { l -> l.any { it.containsLabel(name) } }
+
+fun List<Step>.labels(): List<String> = walk().filterIsInstance<Step.Label>().map { it.name }.toList()
+
+fun List<Step>.allImageFiles(): List<String> = walk().mapNotNull {
     when (it) {
-        is Step.Repeat -> it.children.allImageFiles()
-        is Step.If -> listOfNotNull((it.condition as? Condition.Image)?.imageFile) + it.then.allImageFiles() + it.otherwise.allImageFiles()
-        is Step.WaitFor -> listOfNotNull((it.condition as? Condition.Image)?.imageFile)
-        else -> emptyList()
+        is Step.If -> (it.condition as? Condition.Image)?.imageFile
+        is Step.WaitFor -> (it.condition as? Condition.Image)?.imageFile
+        else -> null
     }
-}
+}.toList()

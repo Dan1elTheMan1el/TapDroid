@@ -9,6 +9,13 @@ import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import com.tapline.R
 import com.tapline.TaplineApp
+import com.tapline.expr.Evaluator
+import com.tapline.expr.Expr
+import com.tapline.expr.ExprException
+import com.tapline.expr.LastRun
+import com.tapline.expr.Scope
+import com.tapline.expr.Value
+import com.tapline.expr.VarRef
 import com.tapline.model.Condition
 import com.tapline.model.Macro
 import com.tapline.model.OnTimeout
@@ -16,6 +23,9 @@ import com.tapline.model.Pt
 import com.tapline.model.Settings
 import com.tapline.model.Step
 import com.tapline.model.Target
+import com.tapline.model.VarOpKind
+import com.tapline.model.containsLabel
+import com.tapline.model.varSource
 import com.tapline.shell.Shell
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +36,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
@@ -38,6 +50,8 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
 
     private class StopSignal(msg: String) : Exception(msg)
     private class BreakSignal : Exception()
+    private class GotoSignal(val label: String) : Exception()
+    private class StepError(msg: String) : Exception(msg)
 
     private val _status = MutableStateFlow<Status>(Status.Idle)
     val status: StateFlow<Status> = _status
@@ -46,7 +60,9 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
     private var job: Job? = null
     @Volatile private var gen = 0
     private var lastLabel = ""
-    private val vars = HashMap<String, Pt>()
+    private var vars = Scope()
+    private var macroId = ""
+    private var lastPublish = 0L
 
     /** Called around screenshots so the floating button can hide itself if configured. */
     var captureHook: (suspend (hidden: Boolean) -> Unit)? = null
@@ -56,15 +72,30 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
 
     fun start(macro: Macro) {
         stop()
-        vars.clear()
         paused.value = false
+        macroId = macro.id
         val g = ++gen
         fun end(s: Status) { if (g == gen) _status.value = s }
+        val runScope = Scope()
+        vars = runScope
         job = scope.launch(Dispatchers.Default) {
             try {
+                for (d in macro.vars) {
+                    if (d.name.isBlank()) continue
+                    runScope.locals[d.name] = try {
+                        Expr.eval(d.init, runScope)
+                    } catch (e: ExprException) {
+                        throw StepError("Local \$${d.name}: ${e.message}")
+                    }
+                }
+                publish(force = true)
                 val svc = Shell.require()
                 val touch = TouchInjector(svc)
-                runList(macro.steps, touch)
+                try {
+                    runList(macro.steps, touch)
+                } catch (gs: GotoSignal) {
+                    throw StepError("Label \"${gs.label}\" not found")
+                }
                 end(Status.Ended("Finished", false))
             } catch (e: StopSignal) {
                 end(Status.Ended(e.message ?: "Stopped", false))
@@ -74,6 +105,8 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                 end(Status.Ended("Stopped", false))
             } catch (e: Throwable) {
                 end(Status.Ended("Error: ${e.message ?: e.javaClass.simpleName}", true))
+            } finally {
+                if (g == gen) LastRun.publish(macro.id, runScope.locals)
             }
         }
     }
@@ -88,6 +121,14 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
         job?.cancel()
         job = null
         paused.value = false
+    }
+
+    private fun publish(force: Boolean = false) {
+        val now = SystemClock.uptimeMillis()
+        if (force || now - lastPublish > 300) {
+            lastPublish = now
+            LastRun.publish(macroId, vars.locals)
+        }
     }
 
     private suspend fun checkpoint() {
@@ -109,15 +150,37 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
         _status.value = Status.Running(s, paused.value)
     }
 
+    /* ---------- expression helpers ---------- */
+
+    private fun num(src: String): Double = Expr.evalNum(src, vars)
+    private fun int(src: String): Int = Expr.evalInt(src, vars)
+    private fun long(src: String): Long = num(src).let { if (it.isNaN()) 0L else it.toLong() }
+    private fun text(src: String): String = Expr.template(src, vars)
+
+    private fun ref(src: String, what: String = "variable"): VarRef =
+        VarRef.parse(src) ?: throw StepError("\"$src\" is not a valid $what name")
+
     private fun resolve(t: Target): Pt = when (t) {
-        is Target.Point -> Pt(t.x, t.y)
+        is Target.Point -> Pt(int(t.x), int(t.y))
         is Target.Var -> {
-            val v = vars[t.name] ?: throw StopSignal("Variable \$${t.name} is not set")
-            Pt(v.x + t.dx, v.y + t.dy)
+            val p = Expr.eval(varSource(t.name), vars).asPoint()
+            Pt((p.x + num(t.dx)).roundToInt(), (p.y + num(t.dy)).roundToInt())
         }
     }
 
+    private fun save(refSrc: String, v: Value) {
+        if (refSrc.isBlank()) return
+        vars.set(ref(refSrc), v)
+        publish()
+    }
+
+    /* ---------- detection ---------- */
+
     private suspend fun detect(c: Condition): MatchResult? {
+        if (c is Condition.Expr) {
+            return if (Expr.eval(c.expr.ifBlank { "0" }, vars).truthy()) MatchResult(Pt(0, 0)) else null
+        }
+        val resolved = if (c is Condition.Text) c.copy(pattern = text(c.pattern)) else c
         val hook = captureHook
         val shot = try {
             if (Settings.value.hideDuringCapture) hook?.invoke(true)
@@ -126,96 +189,137 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
             if (Settings.value.hideDuringCapture) hook?.invoke(false)
         }
         return try {
-            Detector.check(c, shot, Settings.value.matchScale)
+            Detector.check(resolved, shot, Settings.value.matchScale)
         } finally {
             shot.recycle()
         }
     }
 
     /** Polls until found or timeout. timeoutMs = 0 with [once] means a single check. */
-    private suspend fun waitFor(c: Condition, timeoutMs: Int, pollMs: Int, once: Boolean): MatchResult? {
+    private suspend fun waitFor(c: Condition, timeoutMs: Long, pollMs: Long, once: Boolean): MatchResult? {
         val start = SystemClock.uptimeMillis()
         while (true) {
             checkpoint()
             val r = detect(c)
             if (r != null) {
-                if (c.saveVar.isNotBlank()) vars[c.saveVar] = r.point
+                if (c !is Condition.Expr) save(c.saveVar, Value.Point(r.point.x.toDouble(), r.point.y.toDouble()))
+                if (c is Condition.Text && r.text != null) save(c.saveTextVar, Value.Str(r.text))
                 return r
             }
             if (once && timeoutMs <= 0) return null
             if (timeoutMs > 0 && SystemClock.uptimeMillis() - start >= timeoutMs) return null
-            sleep(pollMs.toLong().coerceAtLeast(50))
+            sleep(pollMs.coerceAtLeast(if (c is Condition.Expr) 20 else 50))
         }
     }
 
-    private suspend fun runList(steps: List<Step>, touch: TouchInjector, prefix: String = "") {
-        steps.forEachIndexed { i, step ->
-            checkpoint()
+    /* ---------- execution ---------- */
+
+    /**
+     * Runs a list. When [enter] is a label inside this list (at any depth), execution starts there.
+     * A Go to whose label is somewhere in this list is handled here; otherwise it goes up a level.
+     */
+    private suspend fun runList(steps: List<Step>, touch: TouchInjector, prefix: String = "", enter: String? = null) {
+        var i = 0
+        var entering = enter
+        if (entering != null) i = steps.indexOfFirst { it.containsLabel(entering!!) }.coerceAtLeast(0)
+        while (i < steps.size) {
+            val step = steps[i]
             val num = "$prefix${i + 1}"
-            setLabel("$num ${step.title()}")
-            exec(step, touch, num)
+            try {
+                checkpoint()
+                val e = entering
+                entering = null
+                val jumpIn = e != null && step !is Step.Label
+                if (!jumpIn) setLabel("$num ${step.title()}")
+                try {
+                    exec(step, touch, num, if (jumpIn) e else null)
+                } catch (x: ExprException) {
+                    throw StepError("Step $num (${step.title()}): ${x.message}")
+                }
+                i++
+            } catch (g: GotoSignal) {
+                val idx = steps.indexOfFirst { it.containsLabel(g.label) }
+                if (idx < 0) throw g
+                i = idx
+                entering = g.label
+                yield()
+            }
         }
     }
 
-    private suspend fun exec(step: Step, touch: TouchInjector, num: String) {
+    private suspend fun exec(step: Step, touch: TouchInjector, num: String, enter: String?) {
         when (step) {
             is Step.Repeat -> {
+                val total = int(step.count)
                 var i = 0
-                while (step.count <= 0 || i < step.count) {
+                var e = enter
+                while (total <= 0 || i < total) {
                     try {
-                        runList(step.children, touch, "$num.")
+                        runList(step.children, touch, "$num.", e)
                     } catch (_: BreakSignal) {
                         break
                     }
+                    e = null
                     i++
                     if (step.children.isEmpty()) sleep(100)
                 }
             }
+            is Step.If -> {
+                if (enter != null) {
+                    // jumped in: run the branch holding the label, no condition check
+                    if (step.then.any { it.containsLabel(enter) }) runList(step.then, touch, "$num.", enter)
+                    else runList(step.otherwise, touch, "$num.", enter)
+                } else {
+                    val r = waitFor(step.condition, long(step.waitMs), 400, once = true)
+                    if (r != null) runList(step.then, touch, "$num.") else runList(step.otherwise, touch, "$num.")
+                }
+            }
             is Step.Tap -> {
                 val p = resolve(step.target)
-                touch.tap(p.x.toFloat(), p.y.toFloat(), step.holdMs.toLong())
+                touch.tap(p.x.toFloat(), p.y.toFloat(), long(step.holdMs))
             }
             is Step.LongPress -> {
                 val p = resolve(step.target)
-                touch.tap(p.x.toFloat(), p.y.toFloat(), step.durationMs.toLong())
+                touch.tap(p.x.toFloat(), p.y.toFloat(), long(step.durationMs))
             }
             is Step.Swipe -> {
                 val a = resolve(step.from)
                 val b = resolve(step.to)
-                touch.swipe(a.x.toFloat(), a.y.toFloat(), b.x.toFloat(), b.y.toFloat(), step.durationMs.toLong())
+                touch.swipe(a.x.toFloat(), a.y.toFloat(), b.x.toFloat(), b.y.toFloat(), long(step.durationMs))
             }
             is Step.Gesture -> {
                 if (step.strokes.isEmpty()) throw StopSignal("Gesture step $num is not recorded")
                 val base = step.origin?.let { resolve(it) } ?: step.recordedOrigin ?: Pt(0, 0)
-                touch.playGesture(step.strokes, (base.x + step.offX).toFloat(), (base.y + step.offY).toFloat(), step.speed)
+                touch.playGesture(step.strokes, (base.x + num(step.offX)).toFloat(), (base.y + num(step.offY)).toFloat(), step.speed)
             }
             is Step.WaitTime -> {
-                val ms = if (step.maxMs > step.ms) Random.nextInt(step.ms, step.maxMs + 1) else step.ms
-                sleep(ms.toLong())
+                val lo = long(step.ms)
+                val hi = long(step.maxMs)
+                sleep(if (hi > lo) Random.nextLong(lo, hi + 1) else lo)
             }
             is Step.WaitFor -> {
-                val r = waitFor(step.condition, step.timeoutMs, step.pollMs, once = false)
+                val r = waitFor(step.condition, long(step.timeoutMs), long(step.pollMs), once = false)
                 if (r == null && step.onTimeout == OnTimeout.STOP) {
                     throw StopSignal("Timed out at step $num (${step.title()})")
                 }
             }
-            is Step.If -> {
-                val r = waitFor(step.condition, step.waitMs, 400, once = true)
-                if (r != null) runList(step.then, touch, "$num.") else runList(step.otherwise, touch, "$num.")
-            }
-            is Step.SetVar -> vars[step.name] = resolve(step.value)
+            is Step.VarOp -> varOp(step)
+            is Step.SetVar -> save(step.name, resolve(step.value).let { Value.Point(it.x.toDouble(), it.y.toDouble()) })
             is Step.RandomPoint -> {
                 val a = step.area ?: throw StopSignal("Random point step $num has no area")
-                vars[step.name] = Pt(a.x + Random.nextInt(a.w.coerceAtLeast(1)), a.y + Random.nextInt(a.h.coerceAtLeast(1)))
+                save(step.name, Value.Point((a.x + Random.nextInt(a.w.coerceAtLeast(1))).toDouble(), (a.y + Random.nextInt(a.h.coerceAtLeast(1))).toDouble()))
             }
+            is Step.Label -> {}
+            is Step.GoTo -> throw GotoSignal(text(step.label).trim())
             is Step.LaunchApp -> {
-                val intent = ctx.packageManager.getLaunchIntentForPackage(step.packageName)
-                    ?: throw StopSignal("App ${step.packageName} not found")
+                val pkg = text(step.packageName).trim()
+                val intent = ctx.packageManager.getLaunchIntentForPackage(pkg)
+                    ?: throw StopSignal("App $pkg not found")
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 try {
                     ctx.startActivity(intent)
                 } catch (t: Throwable) {
-                    Shell.require().exec("monkey -p ${step.packageName} -c android.intent.category.LAUNCHER 1")
+                    Shell.require().exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
                 }
             }
             is Step.Key -> Shell.require().injectKey(step.key.code)
@@ -224,15 +328,76 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                 val n = NotificationCompat.Builder(ctx, TaplineApp.CH_MACRO)
                     .setSmallIcon(R.drawable.ic_stat)
                     .setContentTitle("Tapline")
-                    .setContentText(step.text)
+                    .setContentText(text(step.text))
                     .setAutoCancel(true)
                     .build()
                 nm.notify(Random.nextInt(1000, 100000), n)
             }
-            is Step.Vibrate -> vibrate(ctx, step.ms.toLong())
+            is Step.Vibrate -> vibrate(ctx, long(step.ms))
             is Step.Break -> throw BreakSignal()
             is Step.StopMacro -> throw StopSignal("Stopped by step $num")
         }
+    }
+
+    private fun varOp(s: Step.VarOp) {
+        val r = ref(s.target)
+        val ev = Evaluator(vars)
+        fun value() = Expr.eval(s.value, vars)
+        fun key() = Expr.eval(s.key, vars)
+        val cur = vars.read(r)
+        when (s.op) {
+            VarOpKind.SET -> vars.set(r, value())
+            VarOpKind.ADD -> vars.set(r, ev.plus(cur ?: Value.Num(0.0), value()))
+            VarOpKind.APPEND -> {
+                val l = when (cur) {
+                    null -> emptyList()
+                    is Value.ListV -> cur.items
+                    else -> throw StepError("$r is a ${cur.typeName}, not a list")
+                }
+                vars.set(r, Value.ListV(l + value()))
+            }
+            VarOpKind.PUT -> {
+                val k = key()
+                val v = value()
+                vars.set(r, when (cur) {
+                    is Value.ListV -> {
+                        var i = k.asNum().toInt()
+                        if (i < 0) i += cur.items.size
+                        when (i) {
+                            in cur.items.indices -> Value.ListV(cur.items.toMutableList().apply { set(i, v) })
+                            cur.items.size -> Value.ListV(cur.items + v)
+                            else -> throw StepError("Index $i is out of range for $r (size ${cur.items.size})")
+                        }
+                    }
+                    is Value.MapV -> Value.MapV(LinkedHashMap(cur.entries).apply { put(k.keyString(), v) })
+                    null -> Value.MapV(linkedMapOf(k.keyString() to v))
+                    else -> throw StepError("$r is a ${cur.typeName}; items can only be set on lists and dicts")
+                })
+            }
+            VarOpKind.REMOVE -> {
+                val k = key()
+                vars.set(r, when (cur) {
+                    is Value.ListV -> {
+                        var i = k.asNum().toInt()
+                        if (i < 0) i += cur.items.size
+                        if (i !in cur.items.indices) throw StepError("Index $i is out of range for $r")
+                        Value.ListV(cur.items.toMutableList().apply { removeAt(i) })
+                    }
+                    is Value.MapV -> Value.MapV(LinkedHashMap(cur.entries).apply { remove(k.keyString()) })
+                    null -> throw StepError("$r is not set")
+                    else -> throw StepError("$r is a ${cur.typeName}; items can only be removed from lists and dicts")
+                })
+            }
+            VarOpKind.CLEAR -> vars.set(r, when (cur) {
+                is Value.ListV, null -> Value.ListV(emptyList())
+                is Value.MapV -> Value.MapV(emptyMap())
+                is Value.Str -> Value.Str("")
+                is Value.Num -> Value.Num(0.0)
+                is Value.Point -> Value.Point(0.0, 0.0)
+            })
+            VarOpKind.DELETE -> vars.remove(r)
+        }
+        publish()
     }
 
     companion object {

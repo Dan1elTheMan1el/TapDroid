@@ -7,7 +7,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 object MacroStore {
-    val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; classDiscriminator = "type" }
+    val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; classDiscriminator = "type"; isLenient = true; coerceInputValues = true }
 
     private lateinit var dir: File
     lateinit var imageDir: File
