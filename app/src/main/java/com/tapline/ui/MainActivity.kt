@@ -1,0 +1,59 @@
+package com.tapline.ui
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import com.tapline.shell.Shell
+import kotlinx.coroutines.flow.MutableStateFlow
+
+sealed class Screen {
+    data object Home : Screen()
+    data class Editor(val macroId: String) : Screen()
+    data object Settings : Screen()
+}
+
+object Nav {
+    val screen = MutableStateFlow<Screen>(Screen.Home)
+    fun go(s: Screen) { screen.value = s }
+}
+
+/** Bumped on resume so permission cards recheck. */
+val resumeTick = mutableIntStateOf(0)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            TaplineTheme {
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    val screen by Nav.screen.collectAsState()
+                    when (val s = screen) {
+                        is Screen.Home -> HomeScreen()
+                        is Screen.Editor -> {
+                            BackHandler { Nav.go(Screen.Home) }
+                            EditorScreen(s.macroId)
+                        }
+                        is Screen.Settings -> {
+                            BackHandler { Nav.go(Screen.Home) }
+                            SettingsScreen()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Shell.refresh()
+        resumeTick.intValue++
+    }
+}

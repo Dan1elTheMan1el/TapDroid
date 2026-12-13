@@ -1,0 +1,156 @@
+package com.tapline.engine
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Rect
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.tapline.model.Area
+import com.tapline.model.Condition
+import com.tapline.model.MacroStore
+import com.tapline.model.Pt
+import com.tapline.model.SearchMode
+import kotlinx.coroutines.tasks.await
+import org.opencv.android.OpenCVLoader
+import org.opencv.android.Utils
+import org.opencv.core.Core
+import org.opencv.core.Mat
+import org.opencv.core.Size
+import org.opencv.imgproc.Imgproc
+import kotlin.math.roundToInt
+
+data class MatchResult(val point: Pt, val score: Double = 1.0, val text: String? = null)
+
+object Detector {
+    private var cvReady = false
+    private val templates = HashMap<String, Mat>()
+    private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+
+    @Synchronized
+    private fun ensureCv() {
+        if (!cvReady) {
+            cvReady = OpenCVLoader.initLocal()
+            if (!cvReady) throw IllegalStateException("OpenCV failed to load")
+        }
+    }
+
+    /** Region of the screen to search, in screen pixels. */
+    fun searchRect(c: Condition, sw: Int, sh: Int, minW: Int = 1, minH: Int = 1): Rect {
+        val a: Area? = c.area
+        if (a == null || c.searchMode == SearchMode.FULL) return Rect(0, 0, sw, sh)
+        val r = when (c.searchMode) {
+            SearchMode.AREA -> Rect(a.x - 8, a.y - 8, a.x + a.w + 8, a.y + a.h + 8)
+            else -> {
+                val f = 1f + c.expandPct / 100f
+                val cx = a.x + a.w / 2f
+                val cy = a.y + a.h / 2f
+                val hw = a.w * f / 2f
+                val hh = a.h * f / 2f
+                Rect((cx - hw).toInt(), (cy - hh).toInt(), (cx + hw).toInt(), (cy + hh).toInt())
+            }
+        }
+        // Must be at least as big as the template.
+        if (r.width() < minW) { val d = (minW - r.width() + 1) / 2; r.left -= d; r.right += d }
+        if (r.height() < minH) { val d = (minH - r.height() + 1) / 2; r.top -= d; r.bottom += d }
+        if (!r.intersect(0, 0, sw, sh)) r.set(0, 0, sw, sh)
+        return r
+    }
+
+    suspend fun check(c: Condition, shot: Bitmap, scale: Float): MatchResult? = when (c) {
+        is Condition.Image -> matchImage(c, shot, scale)
+        is Condition.Text -> matchText(c, shot)
+    }
+
+    private fun loadTemplate(file: String): Mat {
+        templates[file]?.let { return it }
+        val bmp = BitmapFactory.decodeFile(MacroStore.imageFile(file).absolutePath)
+            ?: throw IllegalStateException("Template image missing: $file")
+        val rgba = Mat()
+        Utils.bitmapToMat(bmp, rgba)
+        val gray = Mat()
+        Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
+        rgba.release()
+        templates[file] = gray
+        return gray
+    }
+
+    @Synchronized
+    fun matchImage(c: Condition.Image, shot: Bitmap, scale: Float): MatchResult? {
+        val file = c.imageFile ?: throw IllegalStateException("Image step has no captured image")
+        ensureCv()
+        val tmpl = loadTemplate(file)
+        val r = searchRect(c, shot.width, shot.height, tmpl.cols(), tmpl.rows())
+        if (r.width() < tmpl.cols() || r.height() < tmpl.rows()) return null
+
+        val region = Bitmap.createBitmap(shot, r.left, r.top, r.width(), r.height())
+        val rgba = Mat()
+        Utils.bitmapToMat(region, rgba)
+        val gray = Mat()
+        Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
+        rgba.release()
+        if (region !== shot) region.recycle()
+
+        val s = scale.coerceIn(0.2f, 1f).toDouble()
+        val src: Mat
+        val t: Mat
+        if (s < 0.999 && tmpl.cols() * s >= 8 && tmpl.rows() * s >= 8) {
+            src = Mat(); t = Mat()
+            Imgproc.resize(gray, src, Size(gray.cols() * s, gray.rows() * s), 0.0, 0.0, Imgproc.INTER_AREA)
+            Imgproc.resize(tmpl, t, Size(tmpl.cols() * s, tmpl.rows() * s), 0.0, 0.0, Imgproc.INTER_AREA)
+            gray.release()
+        } else {
+            src = gray; t = tmpl
+        }
+        val usedScale = if (t === tmpl) 1.0 else s
+        val result = Mat()
+        try {
+            if (src.cols() < t.cols() || src.rows() < t.rows()) return null
+            Imgproc.matchTemplate(src, t, result, Imgproc.TM_CCOEFF_NORMED)
+            val mm = Core.minMaxLoc(result)
+            val score = mm.maxVal
+            if (score.isNaN() || score < c.threshold) return null
+            val x = r.left + (mm.maxLoc.x / usedScale).roundToInt() + tmpl.cols() / 2
+            val y = r.top + (mm.maxLoc.y / usedScale).roundToInt() + tmpl.rows() / 2
+            return MatchResult(Pt(x, y), score)
+        } finally {
+            result.release()
+            src.release()
+            if (t !== tmpl) t.release()
+        }
+    }
+
+    suspend fun matchText(c: Condition.Text, shot: Bitmap): MatchResult? {
+        if (c.pattern.isEmpty()) return null
+        val r = searchRect(c, shot.width, shot.height)
+        val region = if (r.width() == shot.width && r.height() == shot.height) shot
+        else Bitmap.createBitmap(shot, r.left, r.top, r.width(), r.height())
+        val text = recognizer.process(InputImage.fromBitmap(region, 0)).await()
+        val opts = if (c.ignoreCase) setOf(RegexOption.IGNORE_CASE) else emptySet()
+        val rx = if (c.regex) Regex(c.pattern, opts) else Regex(Regex.escape(c.pattern), opts)
+
+        fun center(b: Rect?): Pt = if (b == null) Pt(r.centerX(), r.centerY())
+        else Pt(r.left + b.centerX(), r.top + b.centerY())
+
+        for (block in text.textBlocks) for (line in block.lines) {
+            // Prefer a single word/element when the pattern fits in one.
+            for (el in line.elements) {
+                val m = rx.find(el.text)
+                if (m != null) return MatchResult(center(el.boundingBox), text = m.value)
+            }
+            val m = rx.find(line.text)
+            if (m != null) return MatchResult(center(line.boundingBox), text = m.value)
+        }
+        for (block in text.textBlocks) {
+            val m = rx.find(block.text)
+            if (m != null) return MatchResult(center(block.boundingBox), text = m.value)
+        }
+        val all = rx.find(text.text)
+        if (all != null) return MatchResult(center(null), text = all.value)
+        return null
+    }
+
+    fun forgetTemplate(file: String) {
+        synchronized(this) { templates.remove(file)?.release() }
+    }
+}

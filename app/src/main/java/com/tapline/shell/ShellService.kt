@@ -1,0 +1,141 @@
+package com.tapline.shell
+
+import android.hardware.input.InputManager
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.InputEvent
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
+import android.view.MotionEvent
+import java.io.Closeable
+import java.io.FileInputStream
+import java.lang.reflect.Method
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
+import kotlin.system.exitProcess
+
+/**
+ * Runs inside a Shizuku user-service process (shell uid). Has INJECT_EVENTS,
+ * can run screencap, and can read /dev/input.
+ */
+class ShellService : IShellService.Stub() {
+
+    private val streams = CopyOnWriteArrayList<Closeable>()
+    private var injectTarget: Any? = null
+    private var injectMethod: Method? = null
+
+    override fun destroy() {
+        stopStreams()
+        exitProcess(0)
+    }
+
+    override fun exec(cmd: String): String {
+        return try {
+            val p = ProcessBuilder("sh", "-c", cmd).redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().readText()
+            p.waitFor()
+            out
+        } catch (t: Throwable) {
+            "ERROR: ${t.message}"
+        }
+    }
+
+    override fun screencap(): ParcelFileDescriptor {
+        val pipe = ParcelFileDescriptor.createPipe()
+        val write = pipe[1]
+        thread(isDaemon = true, name = "screencap") {
+            try {
+                val p = ProcessBuilder("sh", "-c", "screencap 2>/dev/null").start()
+                ParcelFileDescriptor.AutoCloseOutputStream(write).use { os ->
+                    p.inputStream.copyTo(os, 1 shl 16)
+                }
+                p.waitFor()
+            } catch (t: Throwable) {
+                try { write.close() } catch (_: Throwable) {}
+            }
+        }
+        return pipe[0]
+    }
+
+    @Synchronized
+    private fun inject(ev: InputEvent): Boolean {
+        if (injectMethod == null) {
+            val inst: Any = try {
+                Class.forName("android.hardware.input.InputManagerGlobal")
+                    .getMethod("getInstance").invoke(null)!!
+            } catch (t: Throwable) {
+                InputManager::class.java.getDeclaredMethod("getInstance").invoke(null)!!
+            }
+            injectMethod = inst.javaClass.getMethod(
+                "injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType
+            )
+            injectTarget = inst
+        }
+        // 0 = INJECT_INPUT_EVENT_MODE_ASYNC
+        return injectMethod!!.invoke(injectTarget, ev, 0) as Boolean
+    }
+
+    override fun injectTouch(
+        action: Int, downTime: Long, eventTime: Long,
+        ids: IntArray, xs: FloatArray, ys: FloatArray
+    ): Boolean {
+        val n = ids.size
+        val props = Array(n) {
+            MotionEvent.PointerProperties().apply {
+                id = ids[it]; toolType = MotionEvent.TOOL_TYPE_FINGER
+            }
+        }
+        val coords = Array(n) {
+            MotionEvent.PointerCoords().apply {
+                x = xs[it]; y = ys[it]; pressure = 1f; size = 0.05f
+            }
+        }
+        val ev = MotionEvent.obtain(
+            downTime, eventTime, action, n, props, coords,
+            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0
+        )
+        return try { inject(ev) } catch (t: Throwable) { false } finally { ev.recycle() }
+    }
+
+    override fun injectKey(keyCode: Int): Boolean {
+        return try {
+            val now = SystemClock.uptimeMillis()
+            val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, 0,
+                KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
+            val up = KeyEvent(now, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, keyCode, 0, 0,
+                KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
+            inject(down) && inject(up)
+        } catch (t: Throwable) { false }
+    }
+
+    override fun streamInput(devicePath: String): ParcelFileDescriptor {
+        val pipe = ParcelFileDescriptor.createPipe()
+        val write = pipe[1]
+        val fis = FileInputStream(devicePath)
+        streams += fis
+        thread(isDaemon = true, name = "input-stream") {
+            try {
+                ParcelFileDescriptor.AutoCloseOutputStream(write).use { os ->
+                    val buf = ByteArray(24 * 64)
+                    while (true) {
+                        val n = fis.read(buf)
+                        if (n <= 0) break
+                        os.write(buf, 0, n)
+                        os.flush()
+                    }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                try { fis.close() } catch (_: Throwable) {}
+                streams.remove(fis)
+            }
+        }
+        return pipe[0]
+    }
+
+    override fun stopStreams() {
+        for (s in streams) try { s.close() } catch (_: Throwable) {}
+        streams.clear()
+    }
+}
