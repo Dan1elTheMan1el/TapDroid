@@ -99,6 +99,8 @@ fun localNames(m: Macro): List<String> {
         is Step.SetVar -> add(s.name)
         is Step.RandomPoint -> add(s.name)
         is Step.ReadText -> { add(s.saveVar); add(s.posVar) }
+        is Step.CompareText -> add(s.saveVar)
+        is Step.CaptureTap -> add(s.saveVar)
         is Step.WaitFor -> { add(s.condition.saveVar); (s.condition as? Condition.Text)?.let { add(it.saveTextVar) } }
         is Step.If -> { add(s.condition.saveVar); (s.condition as? Condition.Text)?.let { add(it.saveTextVar) } }
         else -> {}
@@ -393,8 +395,8 @@ private fun stepColor(s: Step): Color = when (s) {
     is Step.PasteText -> Color(0xFF90A4AE)
     is Step.Repeat, is Step.If, is Step.Break, is Step.StopMacro, is Step.GoTo -> Color(0xFFFFB74D)
     is Step.Label -> Color(0xFFFFFFFF)
-    is Step.WaitTime, is Step.WaitFor, is Step.ReadText -> Color(0xFFBA68C8)
-    is Step.SetVar, is Step.RandomPoint, is Step.VarOp -> Color(0xFF9CCC65)
+    is Step.WaitTime, is Step.WaitFor, is Step.ReadText, is Step.CaptureTap -> Color(0xFFBA68C8)
+    is Step.SetVar, is Step.RandomPoint, is Step.VarOp, is Step.CompareText -> Color(0xFF9CCC65)
     is Step.LaunchApp, is Step.Key, is Step.Notify, is Step.Vibrate -> Color(0xFF90A4AE)
     else -> Color(0xFF4FC3F7)
 }
@@ -485,6 +487,7 @@ private fun AddStepSheet(onDismiss: () -> Unit, onPick: (Step) -> Unit) {
         ),
         "Screen" to listOf(
             StepChoice("Read text", "OCR an area once into a variable") { Step.ReadText() },
+            StepChoice("Capture tap", "Wait for your tap, save its position") { Step.CaptureTap() },
         ),
         "Logic" to listOf(
             StepChoice("Repeat", "Loop the steps inside") { Step.Repeat() },
@@ -499,6 +502,7 @@ private fun AddStepSheet(onDismiss: () -> Unit, onPick: (Step) -> Unit) {
         ),
         "Variables" to listOf(
             StepChoice("Variable", "Set, add, list/dict items, clear") { Step.VarOp() },
+            StepChoice("Compare text", "Similarity score 0 to 1") { Step.CompareText() },
             StepChoice("Random point", "Random point in an area") { Step.RandomPoint() },
         ),
         "System" to listOf(

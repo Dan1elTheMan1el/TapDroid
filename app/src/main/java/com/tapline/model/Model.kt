@@ -143,6 +143,10 @@ enum class PasteMode(val label: String) {
     PASTE("Paste"), SET_TEXT("Set field text"), TYPE("Type it"), COPY("Copy only"),
 }
 
+enum class SimMethod(val label: String) {
+    EDIT("Characters"), JARO("Jaro-Winkler"), WORDS("Words"),
+}
+
 enum class VarOpKind(val label: String) {
     SET("Set"), ADD("Add to"), APPEND("Append to list"), PUT("Set item"), REMOVE("Remove item"), CLEAR("Clear"), DELETE("Delete"),
 }
@@ -255,6 +259,29 @@ sealed class Step {
         val posVar: String = "",
     ) : Step()
 
+    /** Scores how alike two texts are (0..1) and saves it. Inputs are templates. */
+    @Serializable @SerialName("comparetext")
+    data class CompareText(
+        override val id: String = newId(),
+        val a: String = "",
+        val b: String = "",
+        val method: SimMethod = SimMethod.EDIT,
+        val ignoreCase: Boolean = true,
+        val ignoreSpaces: Boolean = false,
+        val saveVar: String = "\$score",
+    ) : Step()
+
+    /** Waits for the user's next tap and saves where it landed. */
+    @Serializable @SerialName("capturetap")
+    data class CaptureTap(
+        override val id: String = newId(),
+        val saveVar: String = "\$tap",
+        /** true: a see-through overlay catches the tap so the app underneath doesn't get it. */
+        val block: Boolean = false,
+        val timeoutMs: String = "0",
+        val onTimeout: OnTimeout = OnTimeout.STOP,
+    ) : Step()
+
     @Serializable @SerialName("label")
     data class Label(override val id: String = newId(), val name: String = "start") : Step()
 
@@ -294,6 +321,8 @@ sealed class Step {
         is SetVar -> "Set variable"
         is RandomPoint -> "Random point"
         is ReadText -> "Read text"
+        is CaptureTap -> "Capture tap"
+        is CompareText -> "Compare text"
         is Label -> "Label"
         is GoTo -> "Go to label"
         is LaunchApp -> "Launch app"
@@ -340,6 +369,9 @@ sealed class Step {
         }
         is SetVar -> "${varSource(name)} = ${value.label()}"
         is RandomPoint -> "${varSource(name)} in ${area ?: "(no area)"}"
+        is CompareText -> "\"$a\" vs \"$b\" -> ${varSource(saveVar)}"
+        is CaptureTap -> "next tap -> ${varSource(saveVar)}" + (if (block) ", blocked" else "") +
+            (if (timeoutMs.trim() != "0") ", timeout $timeoutMs ms" else "")
         is ReadText -> buildString {
             append(area?.let { "area $it" } ?: "entire screen")
             if (pattern.isNotBlank()) append(", /$pattern/")
@@ -372,6 +404,8 @@ sealed class Step {
         is SetVar -> copy(id = newId())
         is RandomPoint -> copy(id = newId())
         is ReadText -> copy(id = newId())
+        is CaptureTap -> copy(id = newId())
+        is CompareText -> copy(id = newId())
         is Label -> copy(id = newId())
         is GoTo -> copy(id = newId())
         is LaunchApp -> copy(id = newId())

@@ -113,6 +113,8 @@ class GestureRecorder(private val ctx: Context, private val svc: IShellService) 
         }
     }
 
+    fun finishedCount(): Int = synchronized(this) { finished.size }
+
     /** Stops recording and converts to screen coordinates. Strokes starting inside [ignore] are dropped. */
     fun stop(ignore: Rect?): Result? {
         stopped = true

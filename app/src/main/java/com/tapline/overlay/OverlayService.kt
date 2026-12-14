@@ -91,6 +91,7 @@ class OverlayService : Service() {
         super.onCreate()
         wm = getSystemService(WindowManager::class.java)
         runner = MacroRunner(applicationContext, scope)
+        runner.tapHook = { block -> if (block) catchTapOverlay() else catchTapPassthrough() }
         runner.captureHook = { hidden ->
             withContext(Dispatchers.Main) {
                 buttonRoot?.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
@@ -212,6 +213,58 @@ class OverlayService : Service() {
         )
         wm.addView(root, params)
         buttonRoot = root; buttonView = btn; label = lbl; buttonParams = params
+    }
+
+    /** Full-screen see-through window that swallows one tap. */
+    private suspend fun catchTapOverlay(): com.tapline.model.Pt = withContext(Dispatchers.Main) {
+        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            val v = TextView(this@OverlayService).apply {
+                setBackgroundColor(Color.argb(40, 79, 195, 247))
+                text = "Tap anywhere to capture"
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
+                setPadding(0, dp(80), 0, 0)
+            }
+            val p = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT,
+            ).apply { gravity = Gravity.TOP or Gravity.START }
+            fun remove() { try { wm.removeView(v) } catch (_: Throwable) {} }
+            v.setOnTouchListener { _, e ->
+                if (e.actionMasked == android.view.MotionEvent.ACTION_UP && cont.isActive) {
+                    remove()
+                    cont.resumeWith(Result.success(com.tapline.model.Pt(e.rawX.toInt(), e.rawY.toInt())))
+                }
+                true
+            }
+            wm.addView(v, p)
+            cont.invokeOnCancellation { scope.launch { remove() } }
+        }
+    }
+
+    /** Reads the next real tap from the touchscreen; the tap still reaches the app. Taps on the floating button are ignored. */
+    private suspend fun catchTapPassthrough(): com.tapline.model.Pt {
+        val svc = Shell.require()
+        val rec = GestureRecorder(applicationContext, svc)
+        try {
+            while (true) {
+                withContext(Dispatchers.IO) { rec.start() }
+                while (rec.finishedCount() == 0) delay(25)
+                val ignore = withContext(Dispatchers.Main) {
+                    buttonRoot?.let { b ->
+                        val loc = IntArray(2); b.getLocationOnScreen(loc)
+                        Rect(loc[0] - dp(8), loc[1] - dp(8), loc[0] + b.width + dp(8), loc[1] + b.height + dp(8))
+                    }
+                }
+                val r = withContext(Dispatchers.IO) { rec.stop(ignore) }
+                if (r != null) return r.origin
+            }
+        } finally {
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { rec.stop(null) } }
+        }
     }
 
     private fun removeButton() {

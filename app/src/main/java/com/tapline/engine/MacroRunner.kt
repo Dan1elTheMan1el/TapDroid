@@ -69,6 +69,9 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
     private var macroId = ""
     private var lastPublish = 0L
 
+    /** Waits for the user's next tap (provided by the overlay service). */
+    var tapHook: (suspend (block: Boolean) -> Pt)? = null
+
     /** Called around screenshots so the floating button can hide itself if configured. */
     var captureHook: (suspend (hidden: Boolean) -> Unit)? = null
 
@@ -320,6 +323,25 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                 save(step.name, Value.Point((a.x + Random.nextInt(a.w.coerceAtLeast(1))).toDouble(), (a.y + Random.nextInt(a.h.coerceAtLeast(1))).toDouble()))
             }
             is Step.ReadText -> readText(step)
+            is Step.CaptureTap -> {
+                val hook = tapHook ?: throw StepError("Capture tap needs the floating button service")
+                val t = long(step.timeoutMs)
+                setLabel("$num Waiting for your tap")
+                val p = if (t > 0) kotlinx.coroutines.withTimeoutOrNull(t) { hook(step.block) } else hook(step.block)
+                if (p == null) {
+                    if (step.onTimeout == OnTimeout.STOP) throw StopSignal("No tap within ${t} ms (step $num)")
+                } else save(step.saveVar, Value.Point(p.x.toDouble(), p.y.toDouble()))
+            }
+            is Step.CompareText -> {
+                val x = com.tapline.expr.TextSim.normalize(text(step.a), step.ignoreCase, step.ignoreSpaces)
+                val y = com.tapline.expr.TextSim.normalize(text(step.b), step.ignoreCase, step.ignoreSpaces)
+                val score = when (step.method) {
+                    com.tapline.model.SimMethod.EDIT -> com.tapline.expr.TextSim.levenshtein(x, y)
+                    com.tapline.model.SimMethod.JARO -> com.tapline.expr.TextSim.jaroWinkler(x, y)
+                    com.tapline.model.SimMethod.WORDS -> com.tapline.expr.TextSim.words(x, y)
+                }
+                save(step.saveVar, Value.Num(score))
+            }
             is Step.Label -> {}
             is Step.GoTo -> throw GotoSignal(text(step.label).trim())
             is Step.LaunchApp -> {

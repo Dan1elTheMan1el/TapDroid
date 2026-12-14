@@ -342,7 +342,7 @@ object Funcs {
     val names = setOf(
         "min", "max", "abs", "round", "floor", "ceil", "sqrt", "pow", "rand", "randint",
         "point", "list", "dict", "num", "str", "int", "len", "contains", "keys", "values",
-        "now", "join", "split", "substr", "upper", "lower", "trim", "replace", "if", "dist", "type", "has",
+        "now", "similar", "join", "split", "substr", "upper", "lower", "trim", "replace", "if", "dist", "type", "has",
     )
 
     /** Shown in the formula window. */
@@ -351,7 +351,7 @@ object Funcs {
         "rand()", "rand(a, b)", "randint(a, b)", "point(x, y)", "dist(p1, p2)", "list(a, b, ...)", "dict(\"k\", v, ...)",
         "num(x)", "int(x)", "str(x)", "len(x)", "contains(x, item)", "has(dict, key)", "keys(dict)", "values(dict)",
         "join(list, sep)", "split(text, sep)", "substr(text, start, count)", "upper(t)", "lower(t)", "trim(t)",
-        "replace(t, a, b)", "if(cond, a, b)", "type(x)", "now()",
+        "replace(t, a, b)", "similar(a, b)", "if(cond, a, b)", "type(x)", "now()",
     )
 }
 
@@ -498,6 +498,12 @@ class Evaluator(private val r: Resolver) {
             "keys" -> { need(1); Value.ListV(((a[0] as? Value.MapV) ?: throw ExprException("keys() needs a dict")).entries.keys.map { Value.Str(it) }) }
             "values" -> { need(1); Value.ListV(((a[0] as? Value.MapV) ?: throw ExprException("values() needs a dict")).entries.values.toList()) }
             "now" -> Value.Num(System.currentTimeMillis().toDouble())
+            "similar" -> {
+                need(2)
+                val x = TextSim.normalize(a[0].display(), true, false)
+                val y = TextSim.normalize(a[1].display(), true, false)
+                Value.Num(TextSim.levenshtein(x, y))
+            }
             "join" -> {
                 need(1)
                 val l = (a[0] as? Value.ListV) ?: throw ExprException("join() needs a list")

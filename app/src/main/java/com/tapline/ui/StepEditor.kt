@@ -147,6 +147,39 @@ fun StepEditorDialog(macroId: String, step: Step, fctx: FormulaContext, labels: 
                             SectionLabel("Area")
                             AreaEditor(step.area, optional = false, emptyLabel = "No area set", onPick = { pick("area", CaptureBus.Kind.AREA) }) { update(step.copy(area = it)) }
                         }
+                        is Step.CaptureTap -> {
+                            VarRefField("Save position to variable", step.saveVar) { update(step.copy(saveVar = it)) }
+                            SwitchRow(
+                                "Block the tap", step.block,
+                                sub = if (step.block) "A see-through layer catches it; the app underneath doesn't react"
+                                else "The tap also goes to the app underneath",
+                            ) { update(step.copy(block = it)) }
+                            DynField("Timeout (ms, 0 = wait forever)", step.timeoutMs) { update(step.copy(timeoutMs = it)) }
+                            if (step.timeoutMs.trim() != "0") {
+                                Text("On timeout")
+                                ChipRow(OnTimeout.entries, step.onTimeout, { it.label }) { update(step.copy(onTimeout = it)) }
+                            }
+                            Hint("The floating button shows \"Waiting for your tap\". Taps on the button itself are ignored. Saved as a point: use \$tap, \$tap.x, \$tap.y.")
+                        }
+                        is Step.CompareText -> {
+                            DynTextField("Text A", step.a) { update(step.copy(a = it)) }
+                            DynTextField("Text B", step.b) { update(step.copy(b = it)) }
+                            Hint("Use f(x) to insert variables, e.g. {\$text} vs {\$\$expected}.")
+                            SectionLabel("Method")
+                            ChipRow(SimMethod.entries, step.method, { it.label }) { update(step.copy(method = it)) }
+                            Hint(
+                                when (step.method) {
+                                    SimMethod.EDIT -> "1 minus the share of characters that must change. Handles OCR typos well: \"Pikachu\" vs \"Pikachv\" = 0.86."
+                                    SimMethod.JARO -> "Weights matching starts more. Good for short names."
+                                    SimMethod.WORDS -> "Share of words in common, ignoring order."
+                                }
+                            )
+                            SwitchRow("Ignore case", step.ignoreCase) { update(step.copy(ignoreCase = it)) }
+                            SwitchRow("Ignore spaces", step.ignoreSpaces) { update(step.copy(ignoreSpaces = it)) }
+                            SectionLabel("Save")
+                            VarRefField("Score to variable", step.saveVar) { update(step.copy(saveVar = it)) }
+                            Hint("Then branch with an If step, e.g. \$score >= 0.8. In formulas you can also use similar(a, b).")
+                        }
                         is Step.ReadText -> {
                             SectionLabel("Where")
                             AreaEditor(step.area, optional = true, emptyLabel = "Entire screen", onPick = { pick("area", CaptureBus.Kind.AREA) }) { update(step.copy(area = it)) }
