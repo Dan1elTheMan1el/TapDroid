@@ -145,8 +145,22 @@ fun StepEditorDialog(macroId: String, step: Step, fctx: FormulaContext, labels: 
                         is Step.RandomPoint -> {
                             VarRefField("Save to variable", step.name) { update(step.copy(name = it)) }
                             SectionLabel("Area")
-                            Text(step.area?.toString() ?: "No area selected")
-                            OutlinedButton(onClick = { pick("area", CaptureBus.Kind.AREA) }) { Text("Select area on screen") }
+                            AreaEditor(step.area, optional = false, emptyLabel = "No area set", onPick = { pick("area", CaptureBus.Kind.AREA) }) { update(step.copy(area = it)) }
+                        }
+                        is Step.ReadText -> {
+                            SectionLabel("Where")
+                            AreaEditor(step.area, optional = true, emptyLabel = "Entire screen", onPick = { pick("area", CaptureBus.Kind.AREA) }) { update(step.copy(area = it)) }
+                            SectionLabel("Save")
+                            VarRefField("Text to variable", step.saveVar) { update(step.copy(saveVar = it)) }
+                            DynTextField("Extract with regex (optional)", step.pattern) { update(step.copy(pattern = it)) }
+                            if (step.pattern.isNotBlank()) {
+                                IntField("Regex group (0 = whole match)", step.group, Modifier.fillMaxWidth()) { update(step.copy(group = it)) }
+                                Hint("Saves the first match, or empty text if nothing matches. Example: (\\d+) with group 1 grabs the first number.")
+                            } else {
+                                SwitchRow("Save as a list of lines", step.asLines, sub = "Off: one text with line breaks") { update(step.copy(asLines = it)) }
+                            }
+                            VarRefField("Text position to variable (optional)", step.posVar, optional = true) { update(step.copy(posVar = it)) }
+                            Hint("Reads once and moves on; nothing is waited for. Use num(\$text) in formulas to treat it as a number.")
                         }
                         is Step.Label -> {
                             TextField1("Label name", step.name) { update(step.copy(name = it.trim())) }
@@ -180,6 +194,31 @@ fun StepEditorDialog(macroId: String, step: Step, fctx: FormulaContext, labels: 
 }
 
 private fun Expr_hasDynamic(s: String) = com.tapline.expr.Expr.hasDynamic(s)
+
+/** Area as X / Y / width / height entries, with optional on-screen selection. */
+@Composable
+fun AreaEditor(area: Area?, optional: Boolean, emptyLabel: String, onPick: (() -> Unit)?, onChange: (Area?) -> Unit) {
+    if (area == null) {
+        Text(emptyLabel, color = if (optional) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.tertiary)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (onPick != null) OutlinedButton(onClick = onPick) { Text("Select on screen") }
+            OutlinedButton(onClick = { onChange(Area(0, 0, 300, 150)) }) { Text("Enter coordinates") }
+        }
+        return
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        IntField("X", area.x, Modifier.weight(1f)) { onChange(area.copy(x = it)) }
+        IntField("Y", area.y, Modifier.weight(1f)) { onChange(area.copy(y = it)) }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        IntField("Width", area.w, Modifier.weight(1f)) { onChange(area.copy(w = it.coerceAtLeast(1))) }
+        IntField("Height", area.h, Modifier.weight(1f)) { onChange(area.copy(h = it.coerceAtLeast(1))) }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (onPick != null) OutlinedButton(onClick = onPick) { Text("Select on screen") }
+        if (optional) OutlinedButton(onClick = { onChange(null) }) { Text("Clear") }
+    }
+}
 
 @Composable
 private fun Hint(text: String) {
@@ -262,9 +301,13 @@ private fun ConditionEditor(c: Condition, onChange: (Condition) -> Unit, onPickA
                 Box(Modifier.fillMaxWidth().heightIn(max = 140.dp).background(Color.Black), contentAlignment = Alignment.Center) {
                     Image(bmp, "Captured image", contentScale = ContentScale.Fit, modifier = Modifier.heightIn(max = 140.dp))
                 }
-                Text("Captured at ${c.area}", style = MaterialTheme.typography.bodySmall)
             } else Text("No image captured yet", color = MaterialTheme.colorScheme.tertiary)
-            OutlinedButton(onClick = { onPickArea(true) }) { Text(if (bmp == null) "Capture image" else "Recapture") }
+            OutlinedButton(onClick = { onPickArea(true) }) { Text(if (bmp == null) "Capture image from screen" else "Recapture image") }
+            SectionLabel("Location")
+            AreaEditor(c.area, optional = true, emptyLabel = "Not set (searches the entire screen)", onPick = null) {
+                onChange(c.copy(area = it, searchMode = if (it == null) SearchMode.FULL else if (c.searchMode == SearchMode.FULL && c.area == null) SearchMode.EXPANDED else c.searchMode))
+            }
+            Hint("Where the image is expected. Capturing fills this in; edit it to move the search.")
             SectionLabel("Search in")
             ChipRow(SearchMode.entries, c.searchMode, { it.label }) { onChange(c.copy(searchMode = it)) }
             if (c.searchMode == SearchMode.EXPANDED) {
@@ -288,15 +331,10 @@ private fun ConditionEditor(c: Condition, onChange: (Condition) -> Unit, onPickA
             SwitchRow("Regex", c.regex) { onChange(c.copy(regex = it)) }
             SwitchRow("Ignore case", c.ignoreCase) { onChange(c.copy(ignoreCase = it)) }
             SectionLabel("Where")
-            if (c.area == null) {
-                Text("Whole screen")
-                OutlinedButton(onClick = { onPickArea(false) }) { Text("Limit to an area") }
-            } else {
-                Text("Area ${c.area}")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { onPickArea(false) }) { Text("Reselect") }
-                    OutlinedButton(onClick = { onChange(c.copy(area = null, searchMode = SearchMode.FULL)) }) { Text("Whole screen") }
-                }
+            AreaEditor(c.area, optional = true, emptyLabel = "Whole screen", onPick = { onPickArea(false) }) {
+                onChange(c.copy(area = it, searchMode = if (it == null) SearchMode.FULL else if (c.searchMode == SearchMode.FULL) SearchMode.AREA else c.searchMode))
+            }
+            if (c.area != null) {
                 ChipRow(SearchMode.entries, c.searchMode, { it.label }) { onChange(c.copy(searchMode = it)) }
                 if (c.searchMode == SearchMode.EXPANDED) {
                     SliderRow("Enlarge area by", c.expandPct.toFloat(), 10f..400f, format = { "${it.roundToInt()}%" }) {

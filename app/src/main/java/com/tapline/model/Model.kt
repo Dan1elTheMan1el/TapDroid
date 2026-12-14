@@ -233,6 +233,21 @@ sealed class Step {
     @Serializable @SerialName("randpoint")
     data class RandomPoint(override val id: String = newId(), val name: String = "\$p", val area: Area? = null) : Step()
 
+    /** OCR an area (or the whole screen) once and save the text. */
+    @Serializable @SerialName("readtext")
+    data class ReadText(
+        override val id: String = newId(),
+        val area: Area? = null,
+        val saveVar: String = "\$text",
+        /** Save a list with one item per line instead of one text. */
+        val asLines: Boolean = false,
+        /** Optional regex (template); when set, only the match (or group) is saved, "" if none. */
+        val pattern: String = "",
+        val group: Int = 0,
+        /** Where the extracted text's center goes (optional). */
+        val posVar: String = "",
+    ) : Step()
+
     @Serializable @SerialName("label")
     data class Label(override val id: String = newId(), val name: String = "start") : Step()
 
@@ -271,6 +286,7 @@ sealed class Step {
         is VarOp -> "Variable"
         is SetVar -> "Set variable"
         is RandomPoint -> "Random point"
+        is ReadText -> "Read text"
         is Label -> "Label"
         is GoTo -> "Go to label"
         is LaunchApp -> "Launch app"
@@ -317,6 +333,12 @@ sealed class Step {
         }
         is SetVar -> "${varSource(name)} = ${value.label()}"
         is RandomPoint -> "${varSource(name)} in ${area ?: "(no area)"}"
+        is ReadText -> buildString {
+            append(area?.let { "area $it" } ?: "entire screen")
+            if (pattern.isNotBlank()) append(", /$pattern/")
+            append(" -> ${varSource(saveVar)}")
+            if (asLines && pattern.isBlank()) append(" (lines)")
+        }
         is Label -> name
         is GoTo -> label
         is LaunchApp -> label.ifBlank { packageName.ifBlank { "(none)" } }
@@ -342,6 +364,7 @@ sealed class Step {
         is VarOp -> copy(id = newId())
         is SetVar -> copy(id = newId())
         is RandomPoint -> copy(id = newId())
+        is ReadText -> copy(id = newId())
         is Label -> copy(id = newId())
         is GoTo -> copy(id = newId())
         is LaunchApp -> copy(id = newId())

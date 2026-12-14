@@ -121,6 +121,20 @@ object Detector {
         }
     }
 
+    /** Recognizes text in [area] (or the whole shot). Returns the text and line boxes in screen coordinates. */
+    suspend fun readText(shot: Bitmap, area: Area?): Pair<String, List<Pair<String, Rect>>> {
+        val r = if (area == null) Rect(0, 0, shot.width, shot.height)
+        else Rect(area.x, area.y, area.x + area.w, area.y + area.h).also { if (!it.intersect(0, 0, shot.width, shot.height)) it.set(0, 0, shot.width, shot.height) }
+        val region = if (r.width() == shot.width && r.height() == shot.height) shot
+        else Bitmap.createBitmap(shot, r.left, r.top, r.width(), r.height())
+        val text = recognizer.process(InputImage.fromBitmap(region, 0)).await()
+        val lines = text.textBlocks.flatMap { b -> b.lines }.map { l ->
+            val bb = l.boundingBox ?: Rect(0, 0, r.width(), r.height())
+            l.text to Rect(bb).apply { offset(r.left, r.top) }
+        }
+        return text.text to lines
+    }
+
     suspend fun matchText(c: Condition.Text, shot: Bitmap): MatchResult? {
         if (c.pattern.isEmpty() && !c.saveAllText) return null
         val r = searchRect(c, shot.width, shot.height)

@@ -316,6 +316,7 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                 val a = step.area ?: throw StopSignal("Random point step $num has no area")
                 save(step.name, Value.Point((a.x + Random.nextInt(a.w.coerceAtLeast(1))).toDouble(), (a.y + Random.nextInt(a.h.coerceAtLeast(1))).toDouble()))
             }
+            is Step.ReadText -> readText(step)
             is Step.Label -> {}
             is Step.GoTo -> throw GotoSignal(text(step.label).trim())
             is Step.LaunchApp -> {
@@ -343,6 +344,36 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
             is Step.Vibrate -> vibrate(ctx, long(step.ms))
             is Step.Break -> throw BreakSignal()
             is Step.StopMacro -> throw StopSignal("Stopped by step $num")
+        }
+    }
+
+    private suspend fun readText(s: Step.ReadText) {
+        val hook = captureHook
+        val shot = try {
+            if (Settings.value.hideDuringCapture) hook?.invoke(true)
+            ScreenGrabber.capture()
+        } finally {
+            if (Settings.value.hideDuringCapture) hook?.invoke(false)
+        }
+        val (all, lines) = try { Detector.readText(shot, s.area) } finally { shot.recycle() }
+        val pat = text(s.pattern)
+        if (pat.isBlank()) {
+            save(s.saveVar, if (s.asLines) Value.ListV(lines.map { Value.Str(it.first) }) else Value.Str(all))
+            if (s.posVar.isNotBlank() && lines.isNotEmpty()) {
+                val u = android.graphics.Rect(lines[0].second); lines.forEach { u.union(it.second) }
+                save(s.posVar, Value.Point(u.centerX().toDouble(), u.centerY().toDouble()))
+            }
+        } else {
+            val rx = try { Regex(pat) } catch (e: Exception) { throw StepError("Bad regex: ${e.message}") }
+            var found: String? = null
+            var box: android.graphics.Rect? = null
+            for ((t, b) in lines) {
+                val m = rx.find(t) ?: continue
+                found = m.groupValues.getOrNull(s.group) ?: m.value; box = b; break
+            }
+            if (found == null) rx.find(all)?.let { m -> found = m.groupValues.getOrNull(s.group) ?: m.value }
+            save(s.saveVar, Value.Str(found ?: ""))
+            if (s.posVar.isNotBlank() && box != null) save(s.posVar, Value.Point(box.centerX().toDouble(), box.centerY().toDouble()))
         }
     }
 

@@ -98,6 +98,7 @@ fun localNames(m: Macro): List<String> {
         is Step.VarOp -> add(s.target)
         is Step.SetVar -> add(s.name)
         is Step.RandomPoint -> add(s.name)
+        is Step.ReadText -> { add(s.saveVar); add(s.posVar) }
         is Step.WaitFor -> { add(s.condition.saveVar); (s.condition as? Condition.Text)?.let { add(it.saveTextVar) } }
         is Step.If -> { add(s.condition.saveVar); (s.condition as? Condition.Text)?.let { add(it.saveTextVar) } }
         else -> {}
@@ -181,6 +182,7 @@ private fun applyCapture(step: Step, field: String, r: CaptureBus.Result): Step 
         is Step.WaitFor -> step.copy(condition = step.condition.withArea(r.area, r.imageFile))
         is Step.If -> step.copy(condition = step.condition.withArea(r.area, r.imageFile))
         is Step.RandomPoint -> step.copy(area = r.area)
+        is Step.ReadText -> step.copy(area = r.area)
         else -> step
     }
     is CaptureBus.Result.Gesture -> if (step is Step.Gesture) step.copy(strokes = r.strokes, recordedOrigin = r.origin) else step
@@ -340,8 +342,6 @@ fun EditorScreen(macroId: String) {
             editMacro(macroId) { it.insertInto(key, step) }
             if (step !is Step.Break && step !is Step.StopMacro) EditorUi.editingId.value = step.id
             when {
-                (step is Step.WaitFor && step.condition is Condition.Image) || (step is Step.If && step.condition is Condition.Image) ->
-                    startPick(ctx, CaptureBus.Request(macroId, step.id, "cond", CaptureBus.Kind.AREA, saveImage = true))
                 step is Step.Gesture ->
                     startPick(ctx, CaptureBus.Request(macroId, step.id, "gesture", CaptureBus.Kind.GESTURE))
             }
@@ -393,7 +393,7 @@ private fun stepColor(s: Step): Color = when (s) {
     is Step.PasteText -> Color(0xFF90A4AE)
     is Step.Repeat, is Step.If, is Step.Break, is Step.StopMacro, is Step.GoTo -> Color(0xFFFFB74D)
     is Step.Label -> Color(0xFFFFFFFF)
-    is Step.WaitTime, is Step.WaitFor -> Color(0xFFBA68C8)
+    is Step.WaitTime, is Step.WaitFor, is Step.ReadText -> Color(0xFFBA68C8)
     is Step.SetVar, is Step.RandomPoint, is Step.VarOp -> Color(0xFF9CCC65)
     is Step.LaunchApp, is Step.Key, is Step.Notify, is Step.Vibrate -> Color(0xFF90A4AE)
     else -> Color(0xFF4FC3F7)
@@ -482,6 +482,9 @@ private fun AddStepSheet(onDismiss: () -> Unit, onPick: (Step) -> Unit) {
             StepChoice("Wait for image", "Until an image appears") { Step.WaitFor(condition = Condition.Image()) },
             StepChoice("Wait for text", "Until text appears (OCR)") { Step.WaitFor(condition = Condition.Text()) },
             StepChoice("Wait until", "Until a formula is true") { Step.WaitFor(condition = Condition.Expr()) },
+        ),
+        "Screen" to listOf(
+            StepChoice("Read text", "OCR an area once into a variable") { Step.ReadText() },
         ),
         "Logic" to listOf(
             StepChoice("Repeat", "Loop the steps inside") { Step.Repeat() },
