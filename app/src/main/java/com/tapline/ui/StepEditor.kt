@@ -57,6 +57,25 @@ fun StepEditorDialog(macroId: String, step: Step, fctx: FormulaContext, labels: 
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     when (step) {
+                        is Step.Group -> {
+                            TextField1("Group name", step.name) { update(step.copy(name = it)) }
+                            SwitchRow("Collapsed in the list", step.collapsed) { update(step.copy(collapsed = it)) }
+                            Hint("A group just runs its steps in order. Long-press steps in the list to group them; use Ungroup in the step menu to undo.")
+                        }
+                        is Step.PasteText -> {
+                            DynTextField("Text", step.text, singleLine = false) { update(step.copy(text = it)) }
+                            ChipRow(PasteMode.entries, step.mode, { it.label }) { update(step.copy(mode = it)) }
+                            if (step.mode != PasteMode.COPY) {
+                                SwitchRow("Use Ctrl+V", step.ctrlV, sub = "Try this if the Paste key does nothing in your app") { update(step.copy(ctrlV = it)) }
+                            }
+                            Hint(
+                                when (step.mode) {
+                                    PasteMode.PASTE -> "Copies the text, then pastes into whatever field has focus. Tap the field first. Any text and emoji work."
+                                    PasteMode.TYPE -> "Types the text key by key, for fields that block pasting. Plain ASCII only; anything else falls back to pasting."
+                                    PasteMode.COPY -> "Only puts the text on the clipboard."
+                                }
+                            )
+                        }
                         is Step.Repeat -> {
                             DynField("Times (0 = forever)", step.count) { update(step.copy(count = it)) }
                             Hint("Add the steps to repeat under this block in the list. Use \"Break loop\" inside to exit early.")

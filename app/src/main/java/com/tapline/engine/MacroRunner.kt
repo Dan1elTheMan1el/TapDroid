@@ -1,6 +1,11 @@
 package com.tapline.engine
 
 import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.view.KeyEvent
+import com.tapline.model.PasteMode
+import kotlinx.coroutines.withContext
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
@@ -249,6 +254,8 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
 
     private suspend fun exec(step: Step, touch: TouchInjector, num: String, enter: String?) {
         when (step) {
+            is Step.Group -> runList(step.children, touch, "$num.", enter)
+            is Step.PasteText -> pasteText(step)
             is Step.Repeat -> {
                 val total = int(step.count)
                 var i = 0
@@ -336,6 +343,40 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
             is Step.Vibrate -> vibrate(ctx, long(step.ms))
             is Step.Break -> throw BreakSignal()
             is Step.StopMacro -> throw StopSignal("Stopped by step $num")
+        }
+    }
+
+    private suspend fun setClipboard(t: String) = withContext(Dispatchers.Main) {
+        val cm = ctx.getSystemService(ClipboardManager::class.java)
+        cm.setPrimaryClip(ClipData.newPlainText("Tapline", t))
+    }
+
+    private suspend fun pasteKey(ctrlV: Boolean) {
+        val svc = Shell.require()
+        delay(80)
+        if (ctrlV) svc.injectKeyMeta(KeyEvent.KEYCODE_V, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON)
+        else svc.injectKey(KeyEvent.KEYCODE_PASTE)
+    }
+
+    private suspend fun pasteText(s: Step.PasteText) {
+        val t = text(s.text)
+        when (s.mode) {
+            PasteMode.COPY -> setClipboard(t)
+            PasteMode.PASTE -> { setClipboard(t); pasteKey(s.ctrlV) }
+            PasteMode.TYPE -> {
+                // `input text` only handles plain ASCII; anything else goes through the clipboard.
+                if (t.any { it.code > 126 || (it.code < 32 && it != '\n') }) {
+                    setClipboard(t); pasteKey(s.ctrlV); return
+                }
+                val svc = Shell.require()
+                t.split('\n').forEachIndexed { i, line ->
+                    if (i > 0) svc.injectKey(KeyEvent.KEYCODE_ENTER)
+                    if (line.isNotEmpty()) {
+                        val arg = line.replace(" ", "%s").replace("'", "'\\''")
+                        svc.exec("input text '$arg'")
+                    }
+                }
+            }
         }
     }
 

@@ -132,6 +132,10 @@ data class GP(val t: Long, val x: Float, val y: Float)
 @Serializable
 data class Stroke(val points: List<GP>)
 
+enum class PasteMode(val label: String) {
+    PASTE("Paste"), TYPE("Type it"), COPY("Copy only"),
+}
+
 enum class VarOpKind(val label: String) {
     SET("Set"), ADD("Add to"), APPEND("Append to list"), PUT("Set item"), REMOVE("Remove item"), CLEAR("Clear"), DELETE("Delete"),
 }
@@ -139,6 +143,25 @@ enum class VarOpKind(val label: String) {
 @Serializable
 sealed class Step {
     abstract val id: String
+
+    /** Named, collapsible set of steps. Runs its children in order. */
+    @Serializable @SerialName("group")
+    data class Group(
+        override val id: String = newId(),
+        val name: String = "Group",
+        val collapsed: Boolean = false,
+        val children: List<Step> = emptyList(),
+    ) : Step()
+
+    /** Puts text on the clipboard and pastes it into the focused field (or types it). Text is a template. */
+    @Serializable @SerialName("paste")
+    data class PasteText(
+        override val id: String = newId(),
+        val text: String = "",
+        val mode: PasteMode = PasteMode.PASTE,
+        /** Send Ctrl+V instead of the Paste key. */
+        val ctrlV: Boolean = false,
+    ) : Step()
 
     @Serializable @SerialName("repeat")
     data class Repeat(override val id: String = newId(), val count: String = "2", val children: List<Step> = emptyList()) : Step()
@@ -233,6 +256,8 @@ sealed class Step {
     data class StopMacro(override val id: String = newId()) : Step()
 
     fun title(): String = when (this) {
+        is Group -> name.ifBlank { "Group" }
+        is PasteText -> when (mode) { PasteMode.PASTE -> "Paste text"; PasteMode.TYPE -> "Type text"; PasteMode.COPY -> "Copy text" }
         is Repeat -> if (count.trim() == "0") "Repeat forever" else if (count.trim().toIntOrNull() != null) "Repeat $count times" else "Repeat"
         is Tap -> "Tap"
         is LongPress -> "Long press"
@@ -255,6 +280,8 @@ sealed class Step {
     }
 
     fun summary(): String = when (this) {
+        is Group -> "Group, ${children.countAll()} steps" + if (collapsed) " (collapsed)" else ""
+        is PasteText -> text.replace('\n', ' ').ifBlank { "(empty)" }
         is Repeat -> (if (count.trim().toIntOrNull() == null) "$count times, " else "") + "${children.size} steps inside"
         is Tap -> target.label()
         is LongPress -> "${target.label()} for ${durationMs}ms"
@@ -300,6 +327,8 @@ sealed class Step {
 
     /** Deep copy with fresh ids. */
     fun cloneFresh(): Step = when (this) {
+        is Group -> copy(id = newId(), children = children.map { it.cloneFresh() })
+        is PasteText -> copy(id = newId())
         is Repeat -> copy(id = newId(), children = children.map { it.cloneFresh() })
         is If -> copy(id = newId(), then = then.map { it.cloneFresh() }, otherwise = otherwise.map { it.cloneFresh() })
         is Tap -> copy(id = newId())
@@ -335,6 +364,7 @@ private fun rebuild(list: List<Step>, key: String, f: (String, List<Step>) -> Li
     f(key, list).map { s ->
         when (s) {
             is Step.Repeat -> s.copy(children = rebuild(s.children, "${s.id}/children", f))
+            is Step.Group -> s.copy(children = rebuild(s.children, "${s.id}/children", f))
             is Step.If -> s.copy(
                 then = rebuild(s.then, "${s.id}/then", f),
                 otherwise = rebuild(s.otherwise, "${s.id}/else", f),
@@ -368,8 +398,42 @@ fun List<Step>.updateStep(id: String, f: (Step) -> Step): List<Step> =
 
 fun Step.childLists(): List<List<Step>> = when (this) {
     is Step.Repeat -> listOf(children)
+    is Step.Group -> listOf(children)
     is Step.If -> listOf(then, otherwise)
     else -> emptyList()
+}
+
+/** The list addressed by [key] ("root", "<id>/children", "<id>/then", "<id>/else"). */
+fun List<Step>.listByKey(key: String): List<Step>? {
+    if (key == ROOT) return this
+    val id = key.substringBefore('/')
+    return when (val s = findStep(id)) {
+        is Step.Repeat -> s.children
+        is Step.Group -> s.children
+        is Step.If -> if (key.endsWith("/then")) s.then else s.otherwise
+        else -> null
+    }
+}
+
+/** Wraps the steps [ids] (siblings in [listKey]) into a new group placed where the first one was. */
+fun List<Step>.groupSteps(listKey: String, ids: Set<String>, name: String): Pair<List<Step>, String?> {
+    var groupId: String? = null
+    val out = rebuild(this, ROOT) { k, l ->
+        if (k != listKey) l else {
+            val first = l.indexOfFirst { it.id in ids }
+            if (first < 0) l else {
+                val g = Step.Group(name = name, children = l.filter { it.id in ids })
+                groupId = g.id
+                l.filter { it.id !in ids }.toMutableList().apply { add(first.coerceAtMost(size), g) }
+            }
+        }
+    }
+    return out to groupId
+}
+
+/** Replaces a group with its steps. */
+fun List<Step>.ungroup(id: String): List<Step> = rebuild(this, ROOT) { _, l ->
+    l.flatMap { if (it.id == id && it is Step.Group) it.children else listOf(it) }
 }
 
 fun List<Step>.findStep(id: String): Step? {

@@ -20,4 +20,7 @@ interface IShellService {
 
     /** Stops all input streams. */
     void stopStreams() = 6;
+
+    /** Key press with modifier meta state (e.g. Ctrl). */
+    boolean injectKeyMeta(int keyCode, int metaState) = 7;
 }

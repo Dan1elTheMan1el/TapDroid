@@ -98,12 +98,14 @@ class ShellService : IShellService.Stub() {
         return try { inject(ev) } catch (t: Throwable) { false } finally { ev.recycle() }
     }
 
-    override fun injectKey(keyCode: Int): Boolean {
+    override fun injectKey(keyCode: Int): Boolean = injectKeyMeta(keyCode, 0)
+
+    override fun injectKeyMeta(keyCode: Int, metaState: Int): Boolean {
         return try {
             val now = SystemClock.uptimeMillis()
-            val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, 0,
+            val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, metaState,
                 KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
-            val up = KeyEvent(now, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, keyCode, 0, 0,
+            val up = KeyEvent(now, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, keyCode, 0, metaState,
                 KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
             inject(down) && inject(up)
         } catch (t: Throwable) { false }
