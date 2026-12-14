@@ -51,6 +51,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.tapline.engine.ScreenGrabber
 import com.tapline.model.Area
+import com.tapline.model.Box
 import com.tapline.model.MacroStore
 import com.tapline.model.Pt
 import com.tapline.model.Settings
@@ -104,7 +105,7 @@ class CaptureActivity : ComponentActivity() {
                                 is PickOut.Point -> CaptureBus.Result.Point(result.pt)
                                 is PickOut.AreaOut -> {
                                     val file = if (req.saveImage) withContext(Dispatchers.IO) { saveCrop(bmp, result.area) } else null
-                                    CaptureBus.Result.AreaPick(result.area, file)
+                                    CaptureBus.Result.AreaPick(Area.of(result.area), file)
                                 }
                                 null -> CaptureBus.Result.Cancelled
                             }
@@ -117,7 +118,7 @@ class CaptureActivity : ComponentActivity() {
         }
     }
 
-    private fun saveCrop(bmp: Bitmap, a: Area): String {
+    private fun saveCrop(bmp: Bitmap, a: Box): String {
         val crop = Bitmap.createBitmap(bmp, a.x, a.y, a.w, a.h)
         val name = "img_${newId()}.png"
         FileOutputStream(File(MacroStore.imageDir, name)).use { crop.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -132,7 +133,7 @@ class CaptureActivity : ComponentActivity() {
 
 sealed class PickOut {
     data class Point(val pt: Pt) : PickOut()
-    data class AreaOut(val area: Area) : PickOut()
+    data class AreaOut(val area: Box) : PickOut()
 }
 
 @Composable
@@ -229,12 +230,12 @@ private fun PickScreen(bmp: Bitmap, kind: CaptureBus.Kind, onDone: (PickOut?) ->
 
         val a = selA
         val b = selB
-        val areaOut: Area? = if (kind == CaptureBus.Kind.AREA && a != null && b != null) {
+        val areaOut: Box? = if (kind == CaptureBus.Kind.AREA && a != null && b != null) {
             val x = min(a.x, b.x).roundToInt()
             val y = min(a.y, b.y).roundToInt()
             val w = abs(a.x - b.x).roundToInt()
             val h = abs(a.y - b.y).roundToInt()
-            if (w >= 8 && h >= 8) Area(x, y, min(w, bmp.width - x), min(h, bmp.height - y)) else null
+            if (w >= 8 && h >= 8) Box(x, y, min(w, bmp.width - x), min(h, bmp.height - y)) else null
         } else null
         val ptOut: Pt? = if (kind == CaptureBus.Kind.POINT && b != null) Pt(b.x.roundToInt(), b.y.roundToInt()) else null
 
@@ -243,7 +244,7 @@ private fun PickScreen(bmp: Bitmap, kind: CaptureBus.Kind, onDone: (PickOut?) ->
             Text(
                 when (kind) {
                     CaptureBus.Kind.POINT -> ptOut?.let { "Point (${it.x}, ${it.y})" } ?: "Touch to place a point. Pinch to zoom."
-                    else -> areaOut?.let { it.toString() } ?: "Drag to select an area. Pinch to zoom."
+                    else -> areaOut?.let { "(${it.x}, ${it.y}) ${it.w} x ${it.h}" } ?: "Drag to select an area. Pinch to zoom."
                 },
                 color = Color.White,
             )

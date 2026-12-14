@@ -7,6 +7,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.tapline.model.Area
+import com.tapline.model.Box
 import com.tapline.model.Condition
 import com.tapline.model.MacroStore
 import com.tapline.model.Pt
@@ -36,8 +37,7 @@ object Detector {
     }
 
     /** Region of the screen to search, in screen pixels. */
-    fun searchRect(c: Condition, sw: Int, sh: Int, minW: Int = 1, minH: Int = 1): Rect {
-        val a: Area? = c.area
+    fun searchRect(c: Condition, a: Box?, sw: Int, sh: Int, minW: Int = 1, minH: Int = 1): Rect {
         if (a == null || c.searchMode == SearchMode.FULL) return Rect(0, 0, sw, sh)
         val r = when (c.searchMode) {
             SearchMode.AREA -> Rect(a.x - 8, a.y - 8, a.x + a.w + 8, a.y + a.h + 8)
@@ -57,9 +57,9 @@ object Detector {
         return r
     }
 
-    suspend fun check(c: Condition, shot: Bitmap, scale: Float): MatchResult? = when (c) {
-        is Condition.Image -> matchImage(c, shot, scale)
-        is Condition.Text -> matchText(c, shot)
+    suspend fun check(c: Condition, box: Box?, shot: Bitmap, scale: Float, group: Int = 0): MatchResult? = when (c) {
+        is Condition.Image -> matchImage(c, box, shot, scale)
+        is Condition.Text -> matchText(c, box, shot, group)
         is Condition.Expr -> null
     }
 
@@ -77,11 +77,11 @@ object Detector {
     }
 
     @Synchronized
-    fun matchImage(c: Condition.Image, shot: Bitmap, scale: Float): MatchResult? {
+    fun matchImage(c: Condition.Image, box: Box?, shot: Bitmap, scale: Float): MatchResult? {
         val file = c.imageFile ?: throw IllegalStateException("Image step has no captured image")
         ensureCv()
         val tmpl = loadTemplate(file)
-        val r = searchRect(c, shot.width, shot.height, tmpl.cols(), tmpl.rows())
+        val r = searchRect(c, box, shot.width, shot.height, tmpl.cols(), tmpl.rows())
         if (r.width() < tmpl.cols() || r.height() < tmpl.rows()) return null
 
         val region = Bitmap.createBitmap(shot, r.left, r.top, r.width(), r.height())
@@ -122,7 +122,7 @@ object Detector {
     }
 
     /** Recognizes text in [area] (or the whole shot). Returns the text and line boxes in screen coordinates. */
-    suspend fun readText(shot: Bitmap, area: Area?): Pair<String, List<Pair<String, Rect>>> {
+    suspend fun readText(shot: Bitmap, area: Box?): Pair<String, List<Pair<String, Rect>>> {
         val r = if (area == null) Rect(0, 0, shot.width, shot.height)
         else Rect(area.x, area.y, area.x + area.w, area.y + area.h).also { if (!it.intersect(0, 0, shot.width, shot.height)) it.set(0, 0, shot.width, shot.height) }
         val region = if (r.width() == shot.width && r.height() == shot.height) shot
@@ -135,9 +135,9 @@ object Detector {
         return text.text to lines
     }
 
-    suspend fun matchText(c: Condition.Text, shot: Bitmap): MatchResult? {
+    suspend fun matchText(c: Condition.Text, box: Box?, shot: Bitmap, group: Int): MatchResult? {
         if (c.pattern.isEmpty() && !c.saveAllText) return null
-        val r = searchRect(c, shot.width, shot.height)
+        val r = searchRect(c, box, shot.width, shot.height)
         val region = if (r.width() == shot.width && r.height() == shot.height) shot
         else Bitmap.createBitmap(shot, r.left, r.top, r.width(), r.height())
         val text = recognizer.process(InputImage.fromBitmap(region, 0)).await()
@@ -148,7 +148,7 @@ object Detector {
         else Pt(r.left + b.centerX(), r.top + b.centerY())
 
         fun out(m: kotlin.text.MatchResult, b: Rect?): MatchResult {
-            val t = if (c.saveAllText) text.text else m.groupValues.getOrNull(c.textGroup) ?: m.value
+            val t = if (c.saveAllText) text.text else m.groupValues.getOrNull(group) ?: m.value
             return MatchResult(center(b), text = t)
         }
 

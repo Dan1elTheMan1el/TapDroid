@@ -154,7 +154,7 @@ fun StepEditorDialog(macroId: String, step: Step, fctx: FormulaContext, labels: 
                             VarRefField("Text to variable", step.saveVar) { update(step.copy(saveVar = it)) }
                             DynTextField("Extract with regex (optional)", step.pattern) { update(step.copy(pattern = it)) }
                             if (step.pattern.isNotBlank()) {
-                                IntField("Regex group (0 = whole match)", step.group, Modifier.fillMaxWidth()) { update(step.copy(group = it)) }
+                                DynField("Regex group (0 = whole match)", step.group) { update(step.copy(group = it)) }
                                 Hint("Saves the first match, or empty text if nothing matches. Example: (\\d+) with group 1 grabs the first number.")
                             } else {
                                 SwitchRow("Save as a list of lines", step.asLines, sub = "Off: one text with line breaks") { update(step.copy(asLines = it)) }
@@ -202,17 +202,17 @@ fun AreaEditor(area: Area?, optional: Boolean, emptyLabel: String, onPick: (() -
         Text(emptyLabel, color = if (optional) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.tertiary)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (onPick != null) OutlinedButton(onClick = onPick) { Text("Select on screen") }
-            OutlinedButton(onClick = { onChange(Area(0, 0, 300, 150)) }) { Text("Enter coordinates") }
+            OutlinedButton(onClick = { onChange(Area("0", "0", "300", "150")) }) { Text("Enter coordinates") }
         }
         return
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        IntField("X", area.x, Modifier.weight(1f)) { onChange(area.copy(x = it)) }
-        IntField("Y", area.y, Modifier.weight(1f)) { onChange(area.copy(y = it)) }
+        DynField("X", area.x, Modifier.weight(1f)) { onChange(area.copy(x = it)) }
+        DynField("Y", area.y, Modifier.weight(1f)) { onChange(area.copy(y = it)) }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        IntField("Width", area.w, Modifier.weight(1f)) { onChange(area.copy(w = it.coerceAtLeast(1))) }
-        IntField("Height", area.h, Modifier.weight(1f)) { onChange(area.copy(h = it.coerceAtLeast(1))) }
+        DynField("Width", area.w, Modifier.weight(1f)) { onChange(area.copy(w = it)) }
+        DynField("Height", area.h, Modifier.weight(1f)) { onChange(area.copy(h = it)) }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onPick != null) OutlinedButton(onClick = onPick) { Text("Select on screen") }
@@ -347,7 +347,7 @@ private fun ConditionEditor(c: Condition, onChange: (Condition) -> Unit, onPickA
             if (c.saveTextVar.isNotBlank()) {
                 SwitchRow("Save all text in the area", c.saveAllText, sub = "Off: only the matched part") { onChange(c.copy(saveAllText = it)) }
                 if (!c.saveAllText && c.regex) {
-                    IntField("Regex group (0 = whole match)", c.textGroup, Modifier.fillMaxWidth()) { onChange(c.copy(textGroup = it)) }
+                    DynField("Regex group (0 = whole match)", c.textGroup) { onChange(c.copy(textGroup = it)) }
                 }
                 if (c.saveAllText) Hint("Leave the text empty to grab whatever text is there.")
             }

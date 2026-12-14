@@ -30,9 +30,16 @@ data class VarDecl(val name: String, val init: String = "0")
 data class Pt(val x: Int, val y: Int)
 
 @Serializable
-data class Area(val x: Int, val y: Int, val w: Int, val h: Int) {
-    override fun toString() = "($x, $y) ${w}x$h"
+data class Area(val x: String = "0", val y: String = "0", val w: String = "100", val h: String = "100") {
+    override fun toString() = "($x, $y) ${w} x $h"
+
+    companion object {
+        fun of(b: Box) = Area(b.x.toString(), b.y.toString(), b.w.toString(), b.h.toString())
+    }
 }
+
+/** An area with its formulas worked out, in screen pixels. */
+data class Box(val x: Int, val y: Int, val w: Int, val h: Int)
 
 /** A bare identifier means a local variable, for macros saved before $ / $$ prefixes. */
 fun varSource(ref: String): String = ref.trim().let { if (VarRef.isIdent(it)) "\$" + it else it }
@@ -98,7 +105,7 @@ sealed class Condition {
         /** Variable that receives the recognized text. */
         val saveTextVar: String = "",
         /** 0 = whole match, n = regex group n. */
-        val textGroup: Int = 0,
+        val textGroup: String = "0",
         /** Save all text in the area instead of just the match. */
         val saveAllText: Boolean = false,
     ) : Condition()
@@ -243,7 +250,7 @@ sealed class Step {
         val asLines: Boolean = false,
         /** Optional regex (template); when set, only the match (or group) is saved, "" if none. */
         val pattern: String = "",
-        val group: Int = 0,
+        val group: String = "0",
         /** Where the extracted text's center goes (optional). */
         val posVar: String = "",
     ) : Step()

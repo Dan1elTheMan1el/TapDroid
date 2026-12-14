@@ -165,6 +165,9 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
     private fun ref(src: String, what: String = "variable"): VarRef =
         VarRef.parse(src) ?: throw StepError("\"$src\" is not a valid $what name")
 
+    private fun box(a: com.tapline.model.Area?): com.tapline.model.Box? =
+        a?.let { com.tapline.model.Box(int(it.x), int(it.y), int(it.w).coerceAtLeast(1), int(it.h).coerceAtLeast(1)) }
+
     private fun resolve(t: Target): Pt = when (t) {
         is Target.Point -> Pt(int(t.x), int(t.y))
         is Target.Var -> {
@@ -194,7 +197,7 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
             if (Settings.value.hideDuringCapture) hook?.invoke(false)
         }
         return try {
-            Detector.check(resolved, shot, Settings.value.matchScale)
+            Detector.check(resolved, box(c.area), shot, Settings.value.matchScale, if (c is Condition.Text) int(c.textGroup) else 0)
         } finally {
             shot.recycle()
         }
@@ -313,7 +316,7 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
             is Step.VarOp -> varOp(step)
             is Step.SetVar -> save(step.name, resolve(step.value).let { Value.Point(it.x.toDouble(), it.y.toDouble()) })
             is Step.RandomPoint -> {
-                val a = step.area ?: throw StopSignal("Random point step $num has no area")
+                val a = box(step.area) ?: throw StopSignal("Random point step $num has no area")
                 save(step.name, Value.Point((a.x + Random.nextInt(a.w.coerceAtLeast(1))).toDouble(), (a.y + Random.nextInt(a.h.coerceAtLeast(1))).toDouble()))
             }
             is Step.ReadText -> readText(step)
@@ -355,8 +358,9 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
         } finally {
             if (Settings.value.hideDuringCapture) hook?.invoke(false)
         }
-        val (all, lines) = try { Detector.readText(shot, s.area) } finally { shot.recycle() }
+        val (all, lines) = try { Detector.readText(shot, box(s.area)) } finally { shot.recycle() }
         val pat = text(s.pattern)
+        val grp = int(s.group)
         if (pat.isBlank()) {
             save(s.saveVar, if (s.asLines) Value.ListV(lines.map { Value.Str(it.first) }) else Value.Str(all))
             if (s.posVar.isNotBlank() && lines.isNotEmpty()) {
@@ -369,9 +373,9 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
             var box: android.graphics.Rect? = null
             for ((t, b) in lines) {
                 val m = rx.find(t) ?: continue
-                found = m.groupValues.getOrNull(s.group) ?: m.value; box = b; break
+                found = m.groupValues.getOrNull(grp) ?: m.value; box = b; break
             }
-            if (found == null) rx.find(all)?.let { m -> found = m.groupValues.getOrNull(s.group) ?: m.value }
+            if (found == null) rx.find(all)?.let { m -> found = m.groupValues.getOrNull(grp) ?: m.value }
             save(s.saveVar, Value.Str(found ?: ""))
             if (s.posVar.isNotBlank() && box != null) save(s.posVar, Value.Point(box.centerX().toDouble(), box.centerY().toDouble()))
         }

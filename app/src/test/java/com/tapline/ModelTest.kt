@@ -8,9 +8,9 @@ import org.junit.Test
 class ModelTest {
     @Test fun roundTripAndTreeOps() {
         val tap = Step.Tap(target = Target.Var("\$btn", "5", "-3"))
-        val inner = Step.WaitFor(condition = Condition.Text("Hello\\d+", regex = true, area = Area(1, 2, 30, 40)), timeoutMs = "5000")
+        val inner = Step.WaitFor(condition = Condition.Text("Hello\\d+", regex = true, area = Area("1", "2", "30", "40")), timeoutMs = "5000")
         val rep = Step.Repeat(count = "0", children = listOf(inner))
-        val iff = Step.If(condition = Condition.Image("a.png", Area(0, 0, 10, 10)), then = listOf(Step.Break()))
+        val iff = Step.If(condition = Condition.Image("a.png", Area("0", "0", "10", "10")), then = listOf(Step.Break()))
         val g = Step.Gesture(strokes = listOf(Stroke(listOf(GP(0, 0f, 0f), GP(16, 5f, 5f)))), recordedOrigin = Pt(10, 20))
         var steps: List<Step> = listOf(tap, rep, iff, g)
         val m = Macro(name = "t", steps = steps)
@@ -50,5 +50,8 @@ class ModelTest {
         assertEquals("3", (m.steps[2] as Step.Repeat).count)
         assertEquals("pos", (m.steps[3] as Step.WaitFor).condition.saveVar)
         assertTrue(m.vars.isEmpty())
+        val withArea = """{"id":"m2","steps":[{"type":"randpoint","id":"r","name":"p","area":{"x":5,"y":6,"w":70,"h":80}}]}"""
+        val m2 = MacroStore.json.decodeFromString(Macro.serializer(), withArea)
+        assertEquals(Area("5", "6", "70", "80"), (m2.steps[0] as Step.RandomPoint).area)
     }
 }
