@@ -13,6 +13,7 @@ class TaplineApp : Application() {
         Settings.init(this)
         MacroStore.init(this)
         com.tapline.expr.GlobalVars.init(this)
+        com.tapline.model.StepClipboard.init(this)
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH_OVERLAY, "Floating button", NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_CAPTURE, "Screen capture prompts", NotificationManager.IMPORTANCE_HIGH))

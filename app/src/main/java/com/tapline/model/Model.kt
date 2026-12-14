@@ -177,7 +177,12 @@ sealed class Step {
     ) : Step()
 
     @Serializable @SerialName("repeat")
-    data class Repeat(override val id: String = newId(), val count: String = "2", val children: List<Step> = emptyList()) : Step()
+    data class Repeat(
+        override val id: String = newId(),
+        val count: String = "2",
+        val children: List<Step> = emptyList(),
+        val collapsed: Boolean = false,
+    ) : Step()
 
     @Serializable @SerialName("tap")
     data class Tap(override val id: String = newId(), val target: Target = Target.Point(), val holdMs: String = "40") : Step()
@@ -225,6 +230,7 @@ sealed class Step {
         val waitMs: String = "0",
         val then: List<Step> = emptyList(),
         val otherwise: List<Step> = emptyList(),
+        val collapsed: Boolean = false,
     ) : Step()
 
     /** Variable action: set, add, list/dict item edits, clear, delete. */
@@ -495,6 +501,27 @@ fun List<Step>.groupSteps(listKey: String, ids: Set<String>, name: String): Pair
         }
     }
     return out to groupId
+}
+
+val Step.isContainer get() = this is Step.Group || this is Step.Repeat || this is Step.If
+
+val Step.isCollapsed get() = when (this) {
+    is Step.Group -> collapsed; is Step.Repeat -> collapsed; is Step.If -> collapsed; else -> false
+}
+
+fun Step.withCollapsed(c: Boolean): Step = when (this) {
+    is Step.Group -> copy(collapsed = c); is Step.Repeat -> copy(collapsed = c); is Step.If -> copy(collapsed = c); else -> this
+}
+
+/** Inserts copies of [new] (fresh ids) right after step [id], in whatever list holds it. */
+fun List<Step>.insertAfter(id: String, new: List<Step>): List<Step> = rebuild(this, ROOT) { _, l ->
+    val i = l.indexOfFirst { it.id == id }
+    if (i < 0) l else l.toMutableList().apply { addAll(i + 1, new.map { it.cloneFresh() }) }
+}
+
+/** Appends copies of [new] (fresh ids) to the list [listKey]. */
+fun List<Step>.insertAllInto(listKey: String, new: List<Step>): List<Step> = rebuild(this, ROOT) { k, l ->
+    if (k != listKey) l else l + new.map { it.cloneFresh() }
 }
 
 /** Replaces a group with its steps. */

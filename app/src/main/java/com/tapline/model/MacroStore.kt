@@ -42,7 +42,7 @@ object MacroStore {
         val m = get(id) ?: return
         File(dir, "$id.json").delete()
         _macros.value = _macros.value.filter { it.id != id }
-        val stillUsed = _macros.value.flatMap { it.steps.allImageFiles() }.toSet()
+        val stillUsed = (_macros.value.flatMap { it.steps.allImageFiles() } + StepClipboard.steps.value.allImageFiles()).toSet()
         m.steps.allImageFiles().filter { it !in stillUsed }.forEach { File(imageDir, it).delete() }
     }
 

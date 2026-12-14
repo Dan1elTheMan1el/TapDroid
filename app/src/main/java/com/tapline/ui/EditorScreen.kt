@@ -72,11 +72,11 @@ private fun flatten(list: List<Step>, key: String, depth: Int, prefix: String, o
                 flatten(s.children, "${s.id}/children", depth + 1, "$num.", out)
                 out += ListRow.Add("${s.id}/children", depth + 1)
             }
-            is Step.Repeat -> {
+            is Step.Repeat -> if (!s.collapsed) {
                 flatten(s.children, "${s.id}/children", depth + 1, "$num.", out)
                 out += ListRow.Add("${s.id}/children", depth + 1)
             }
-            is Step.If -> {
+            is Step.If -> if (!s.collapsed) {
                 out += ListRow.Label("Then", depth + 1, "${s.id}/thenlabel")
                 flatten(s.then, "${s.id}/then", depth + 1, "$num.", out)
                 out += ListRow.Add("${s.id}/then", depth + 1)
@@ -202,6 +202,7 @@ fun EditorScreen(macroId: String) {
     var addTo by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf(false) }
     val sel by EditorUi.selection.collectAsState()
+    val clip by StepClipboard.steps.collectAsState()
     var naming by remember { mutableStateOf(false) }
     LaunchedEffect(macroId) { EditorUi.selection.value = null }
     BackHandler(enabled = sel != null) { EditorUi.selection.value = null }
@@ -250,6 +251,17 @@ fun EditorScreen(macroId: String) {
                 navigationIcon = { IconButton(onClick = { EditorUi.selection.value = null }) { Icon(Icons.Default.Close, "Cancel selection") } },
                 title = { Text("${cur.ids.size} selected") },
                 actions = {
+                    fun selectedSteps() = macro.steps.listByKey(cur.listKey).orEmpty().filter { it.id in cur.ids }
+                    TextButton(onClick = {
+                        StepClipboard.copy(selectedSteps())
+                        EditorUi.selection.value = null
+                        Toast.makeText(ctx, "Copied ${cur.ids.size} steps", Toast.LENGTH_SHORT).show()
+                    }) { Text("Copy") }
+                    TextButton(onClick = {
+                        StepClipboard.copy(selectedSteps())
+                        editMacro(macroId) { steps -> cur.ids.fold(steps) { acc, id -> acc.removeStep(id) } }
+                        EditorUi.selection.value = null
+                    }) { Text("Cut") }
                     IconButton(onClick = {
                         editMacro(macroId) { steps -> cur.ids.fold(steps) { acc, id -> acc.removeStep(id) } }
                         EditorUi.selection.value = null
@@ -324,13 +336,17 @@ fun EditorScreen(macroId: String) {
                             color = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.padding(start = (row.depth * 16).dp + 4.dp, top = 2.dp),
                         )
-                        is ListRow.Add -> TextButton(
-                            onClick = { addTo = row.listKey },
-                            modifier = Modifier.padding(start = (row.depth * 16).dp),
-                        ) {
-                            Icon(Icons.Default.Add, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (row.listKey == ROOT) "Add step" else "Add step here")
+                        is ListRow.Add -> Row(Modifier.padding(start = (row.depth * 16).dp), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { addTo = row.listKey }) {
+                                Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (row.listKey == ROOT) "Add step" else "Add step here")
+                            }
+                            if (clip.isNotEmpty() && sel == null) {
+                                TextButton(onClick = { editMacro(macroId) { it.insertAllInto(row.listKey, clip) } }) {
+                                    Text("Paste ${clip.size}")
+                                }
+                            }
                         }
                     }
                 }
@@ -422,18 +438,18 @@ private fun StepCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(IntrinsicSize.Min)) {
                 Box(Modifier.width(4.dp).fillMaxHeight().background(stepColor(step)))
-                if (step is Step.Group) {
+                if (step.isContainer) {
                     IconButton(
-                        onClick = { editMacro(macroId) { it.updateStep(step.id) { g -> (g as Step.Group).copy(collapsed = !g.collapsed) } } },
+                        onClick = { editMacro(macroId) { it.updateStep(step.id) { g -> g.withCollapsed(!g.isCollapsed) } } },
                         modifier = Modifier.size(40.dp),
                     ) {
                         Icon(
-                            if (step.collapsed) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Default.KeyboardArrowDown,
-                            if (step.collapsed) "Expand group" else "Collapse group",
+                            if (step.isCollapsed) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Default.KeyboardArrowDown,
+                            if (step.isCollapsed) "Expand" else "Collapse",
                         )
                     }
                 }
-                Column(Modifier.weight(1f).padding(start = if (isGroup) 0.dp else 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)) {
+                Column(Modifier.weight(1f).padding(start = if (step.isContainer) 0.dp else 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(number, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.width(8.dp))
@@ -458,7 +474,14 @@ private fun StepCard(
                             DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; onLongClick() })
                             if (isGroup) DropdownMenuItem(text = { Text("Ungroup") }, onClick = { menu = false; editMacro(macroId) { it.ungroup(step.id) } })
                             DropdownMenuItem(text = { Text("Duplicate") }, onClick = { menu = false; editMacro(macroId) { it.duplicateStep(step.id) } })
-                            DropdownMenuItem(text = { Text(if (isGroup) "Delete group and steps" else "Delete") }, onClick = { menu = false; editMacro(macroId) { it.removeStep(step.id) } })
+                            DropdownMenuItem(text = { Text("Copy") }, onClick = { menu = false; StepClipboard.copy(listOf(step)) })
+                            DropdownMenuItem(text = { Text("Cut") }, onClick = { menu = false; StepClipboard.copy(listOf(step)); editMacro(macroId) { it.removeStep(step.id) } })
+                            val clip = StepClipboard.steps.value
+                            if (clip.isNotEmpty()) DropdownMenuItem(
+                                text = { Text("Paste ${clip.size} after") },
+                                onClick = { menu = false; editMacro(macroId) { it.insertAfter(step.id, clip) } },
+                            )
+                            DropdownMenuItem(text = { Text(if (step.isContainer) "Delete with steps inside" else "Delete") }, onClick = { menu = false; editMacro(macroId) { it.removeStep(step.id) } })
                         }
                     }
                 }
