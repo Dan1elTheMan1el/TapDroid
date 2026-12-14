@@ -133,7 +133,7 @@ data class GP(val t: Long, val x: Float, val y: Float)
 data class Stroke(val points: List<GP>)
 
 enum class PasteMode(val label: String) {
-    PASTE("Paste"), TYPE("Type it"), COPY("Copy only"),
+    PASTE("Paste"), SET_TEXT("Set field text"), TYPE("Type it"), COPY("Copy only"),
 }
 
 enum class VarOpKind(val label: String) {
@@ -161,6 +161,8 @@ sealed class Step {
         val mode: PasteMode = PasteMode.PASTE,
         /** Send Ctrl+V instead of the Paste key. */
         val ctrlV: Boolean = false,
+        /** Set field text mode: add to the end of what's already in the field. */
+        val append: Boolean = false,
     ) : Step()
 
     @Serializable @SerialName("repeat")
@@ -257,7 +259,7 @@ sealed class Step {
 
     fun title(): String = when (this) {
         is Group -> name.ifBlank { "Group" }
-        is PasteText -> when (mode) { PasteMode.PASTE -> "Paste text"; PasteMode.TYPE -> "Type text"; PasteMode.COPY -> "Copy text" }
+        is PasteText -> when (mode) { PasteMode.PASTE -> "Paste text"; PasteMode.SET_TEXT -> "Set field text"; PasteMode.TYPE -> "Type text"; PasteMode.COPY -> "Copy text" }
         is Repeat -> if (count.trim() == "0") "Repeat forever" else if (count.trim().toIntOrNull() != null) "Repeat $count times" else "Repeat"
         is Tap -> "Tap"
         is LongPress -> "Long press"

@@ -362,6 +362,12 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
         val t = text(s.text)
         when (s.mode) {
             PasteMode.COPY -> setClipboard(t)
+            PasteMode.SET_TEXT -> {
+                val a11y = com.tapline.overlay.TextAccessibilityService.instance
+                    ?: throw StepError("Turn on \"Tapline text fill\" in Accessibility settings for Set field text")
+                val err = withContext(Dispatchers.Main) { a11y.setText(t, s.append) }
+                if (err != null) throw StepError(err)
+            }
             PasteMode.PASTE -> { setClipboard(t); pasteKey(s.ctrlV) }
             PasteMode.TYPE -> {
                 // `input text` only handles plain ASCII; anything else goes through the clipboard.

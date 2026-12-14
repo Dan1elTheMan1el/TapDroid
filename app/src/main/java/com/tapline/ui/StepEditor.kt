@@ -65,11 +65,24 @@ fun StepEditorDialog(macroId: String, step: Step, fctx: FormulaContext, labels: 
                         is Step.PasteText -> {
                             DynTextField("Text", step.text, singleLine = false) { update(step.copy(text = it)) }
                             ChipRow(PasteMode.entries, step.mode, { it.label }) { update(step.copy(mode = it)) }
-                            if (step.mode != PasteMode.COPY) {
+                            if (step.mode == PasteMode.SET_TEXT) {
+                                SwitchRow("Add to existing text", step.append, sub = "Off: replaces what's in the field") { update(step.copy(append = it)) }
+                                val tick = resumeTick.intValue
+                                val on = remember(tick) { com.tapline.overlay.TextAccessibilityService.isEnabled(ctx) }
+                                if (!on) {
+                                    Text("Needs the \"Tapline text fill\" accessibility service.", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall)
+                                    OutlinedButton(onClick = {
+                                        ctx.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    }) { Text("Open Accessibility settings") }
+                                    Hint("If the switch is greyed out: Settings > Apps > Tapline > three-dot menu > Allow restricted settings, then try again.")
+                                }
+                            }
+                            if (step.mode == PasteMode.PASTE || step.mode == PasteMode.TYPE) {
                                 SwitchRow("Use Ctrl+V", step.ctrlV, sub = "Try this if the Paste key does nothing in your app") { update(step.copy(ctrlV = it)) }
                             }
                             Hint(
                                 when (step.mode) {
+                                    PasteMode.SET_TEXT -> "Writes the text straight into the focused field, no clipboard or typing (like MacroDroid). Works in normal Android fields and most web pages, not in fields a game draws itself. Tap the field first."
                                     PasteMode.PASTE -> "Copies the text, then pastes into whatever field has focus. Tap the field first. Any text and emoji work."
                                     PasteMode.TYPE -> "Types the text key by key, for fields that block pasting. Plain ASCII only; anything else falls back to pasting."
                                     PasteMode.COPY -> "Only puts the text on the clipboard."
