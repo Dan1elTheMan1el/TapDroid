@@ -79,6 +79,7 @@ fun HomeScreen() {
                 actions = {
                     IconButton(onClick = { Nav.go(Screen.Variables(null)) }) { Icon(Icons.Default.List, "Global variables") }
                     IconButton(onClick = { Nav.go(Screen.Settings) }) { Icon(Icons.Default.Settings, "Settings") }
+                    TransferMenu()
                 },
             )
         },
@@ -163,6 +164,7 @@ private fun MacroCard(m: Macro, onRename: () -> Unit, onDelete: () -> Unit) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; onRename() })
                     DropdownMenuItem(text = { Text("Duplicate") }, onClick = { menu = false; MacroStore.duplicate(m.id) })
+                    DropdownMenuItem(text = { Text("Export") }, onClick = { menu = false; TransferUi.exportPreselect.value = setOf(m.id) })
                     DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete() })
                 }
             }
