@@ -1,0 +1,85 @@
+name: Release
+
+# Push a tag like v0.6.1 (matching versionName in app/build.gradle.kts) to build,
+# sign and publish an APK as a GitHub release. The in-app updater reads these releases.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)build, e.g. v0.6.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Check tag matches versionName
+        run: |
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          echo "versionName=$VERSION, tag=$TAG"
+          if [ "v$VERSION" != "$TAG" ]; then
+            echo "::error::Tag $TAG does not match versionName $VERSION"; exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Decode signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.TAPDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Secret TAPDROID_KEYSTORE_BASE64 is not set"; exit 1
+          fi
+          mkdir -p keystore
+          echo "$KEYSTORE_BASE64" | base64 -d > keystore/release.jks
+          echo "TAPDROID_KEYSTORE=keystore/release.jks" >> "$GITHUB_ENV"
+
+      - name: Test and build
+        env:
+          TAPDROID_KEYSTORE_PASSWORD: ${{ secrets.TAPDROID_KEYSTORE_PASSWORD }}
+          TAPDROID_KEY_ALIAS: ${{ secrets.TAPDROID_KEY_ALIAS }}
+          TAPDROID_KEY_PASSWORD: ${{ secrets.TAPDROID_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon testReleaseUnitTest assembleRelease
+
+      - name: Rename APK
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/TapDroid-$VERSION.apk"
+          sha256sum "dist/TapDroid-$VERSION.apk" | tee "dist/TapDroid-$VERSION.apk.sha256"
+
+      - name: Release notes from CHANGELOG
+        run: |
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[?"v"\\]?" {on=1; next}
+            on && /^## / {exit}
+            on {print}
+          ' CHANGELOG.md > dist/notes.md || true
+          [ -s dist/notes.md ] || echo "TapDroid $VERSION" > dist/notes.md
+          cat dist/notes.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: TapDroid ${{ env.VERSION }}
+          body_path: dist/notes.md
+          prerelease: ${{ contains(env.TAG, '-') }}
+          files: |
+            dist/TapDroid-${{ env.VERSION }}.apk
+            dist/TapDroid-${{ env.VERSION }}.apk.sha256

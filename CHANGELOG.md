@@ -1,0 +1,38 @@
+# Changelog
+
+Versions up to 0.5.1 were released as **Tapline** (package `com.tapline`).
+
+## [0.6.0]
+- Renamed to TapDroid; new package `com.danielthemaniel.tapdroid` (installs alongside Tapline)
+- Built-in update checker: checks GitHub releases, shows release notes, downloads and installs the new APK
+- Releases are built and signed by GitHub Actions
+
+## [0.5.1]
+- Repeat and If blocks collapse like groups
+- Copy, cut and paste steps (with their children); the clipboard works across macros
+
+## [0.5.0]
+- Compare text step (0 to 1 similarity) and `similar(a, b)` in formulas
+- Capture tap step: wait for your next tap and save its position
+
+## [0.4.1]
+- Area coordinates and regex group fields accept formulas
+
+## [0.4.0]
+- Areas get X / Y / width / height fields; image steps no longer open the screenshot picker automatically
+- Read text step: OCR an area once into a variable
+
+## [0.3.1]
+- Paste text: "Set field text" mode via an accessibility service
+
+## [0.3.0]
+- Action groups: long-press to select neighbouring steps, then name and collapse them
+- Paste text step (paste, type, copy only)
+
+## [0.2.0]
+- Labels and Go to label
+- Local (`$name`) and global (`$$name`) variables, variables screens, Variable step
+- Formula engine and f(x) button on step fields; save OCR text to variables; If / Wait until on formulas
+
+## [0.1.0]
+- First version: floating button, Shizuku input injection and screen capture, gestures, image and text waits, repeats and ifs
