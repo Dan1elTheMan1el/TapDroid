@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_desc">Lets Tapline macros put text straight into the focused text field (the Paste text step\'s "Set field text" mode). Tapline does not read or collect screen content.</string>
+    <string name="a11y_desc">Lets TapDroid macros put text straight into the focused text field (the Paste text step\'s "Set field text" mode). TapDroid does not read or collect screen content.</string>
 </resources>

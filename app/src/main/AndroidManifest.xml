@@ -18,13 +18,13 @@
     </queries>
 
     <application
-        android:name=".TaplineApp"
+        android:name=".TapDroidApp"
         android:allowBackup="true"
         android:largeHeap="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="Tapline"
+        android:label="TapDroid"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Tapline">
+        android:theme="@style/Theme.TapDroid">
 
         <activity
             android:name=".ui.MainActivity"
@@ -42,8 +42,8 @@
             android:exported="false"
             android:excludeFromRecents="true"
             android:launchMode="singleInstance"
-            android:taskAffinity="com.tapline.capture"
-            android:theme="@style/Theme.Tapline.Transparent" />
+            android:taskAffinity="com.danielthemaniel.tapdroid.capture"
+            android:theme="@style/Theme.TapDroid.Transparent" />
 
         <service
             android:name=".overlay.OverlayService"
@@ -57,7 +57,7 @@
         <service
             android:name=".overlay.TextAccessibilityService"
             android:exported="false"
-            android:label="Tapline text fill"
+            android:label="TapDroid text fill"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />

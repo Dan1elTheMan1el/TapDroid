@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -6,34 +8,40 @@ plugins {
 }
 
 android {
-    namespace = "com.tapline"
+    namespace = "com.danielthemaniel.tapdroid"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.tapline"
+        applicationId = "com.danielthemaniel.tapdroid"
         minSdk = 30
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.5.1"
+        versionCode = 10
+        versionName = "0.6.0"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
+    // Release signing: env vars (CI) or keystore.properties (local). Without a key, release builds use the debug key.
+    val keyProps = Properties().apply {
+        val f = rootProject.file("keystore.properties")
+        if (f.exists()) f.inputStream().use { load(it) }
+    }
+    fun signingValue(env: String, prop: String): String? = System.getenv(env) ?: keyProps.getProperty(prop)
+    val keystorePath = signingValue("TAPDROID_KEYSTORE", "storeFile")
+    val hasReleaseKey = keystorePath != null && rootProject.file(keystorePath).exists()
+
     signingConfigs {
-        create("tapline") {
-            storeFile = rootProject.file("keystore/tapline.jks")
-            storePassword = "tapline123"
-            keyAlias = "tapline"
-            keyPassword = "tapline123"
+        if (hasReleaseKey) create("release") {
+            storeFile = rootProject.file(keystorePath!!)
+            storePassword = signingValue("TAPDROID_KEYSTORE_PASSWORD", "storePassword")
+            keyAlias = signingValue("TAPDROID_KEY_ALIAS", "keyAlias") ?: "tapdroid"
+            keyPassword = signingValue("TAPDROID_KEY_PASSWORD", "keyPassword")
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("tapline")
-        }
-        debug {
-            signingConfig = signingConfigs.getByName("tapline")
+            signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
     }
 

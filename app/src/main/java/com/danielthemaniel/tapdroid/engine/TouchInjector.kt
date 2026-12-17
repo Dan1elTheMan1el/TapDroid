@@ -1,0 +1,108 @@
+package com.danielthemaniel.tapdroid.engine
+
+import android.os.SystemClock
+import android.view.MotionEvent
+import com.danielthemaniel.tapdroid.model.Stroke
+import com.danielthemaniel.tapdroid.shell.IShellService
+import kotlinx.coroutines.delay
+import kotlin.math.max
+import kotlin.math.roundToLong
+
+class TouchInjector(private val svc: IShellService) {
+
+    private fun now() = SystemClock.uptimeMillis()
+
+    private fun send(action: Int, down: Long, ids: IntArray, xs: FloatArray, ys: FloatArray) {
+        svc.injectTouch(action, down, now(), ids, xs, ys)
+    }
+
+    suspend fun tap(x: Float, y: Float, holdMs: Long) {
+        val down = now()
+        val ids = intArrayOf(0)
+        send(MotionEvent.ACTION_DOWN, down, ids, floatArrayOf(x), floatArrayOf(y))
+        delay(max(holdMs, 10))
+        send(MotionEvent.ACTION_UP, down, ids, floatArrayOf(x), floatArrayOf(y))
+    }
+
+    suspend fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) {
+        val down = now()
+        val ids = intArrayOf(0)
+        send(MotionEvent.ACTION_DOWN, down, ids, floatArrayOf(x1), floatArrayOf(y1))
+        val steps = max(2, (durationMs / 8).toInt())
+        val start = now()
+        for (i in 1..steps) {
+            val f = i.toFloat() / steps
+            val due = start + (durationMs * f).roundToLong()
+            val wait = due - now()
+            if (wait > 0) delay(wait)
+            send(MotionEvent.ACTION_MOVE, down, ids, floatArrayOf(x1 + (x2 - x1) * f), floatArrayOf(y1 + (y2 - y1) * f))
+        }
+        send(MotionEvent.ACTION_UP, down, ids, floatArrayOf(x2), floatArrayOf(y2))
+    }
+
+    private enum class Kind { DOWN, MOVE, UP }
+    private data class Ev(val t: Double, val stroke: Int, val kind: Kind, val x: Float, val y: Float)
+    private class Ptr(val id: Int, var x: Float, var y: Float)
+
+    /** Plays recorded strokes (coordinates relative to origin, times relative to gesture start). */
+    suspend fun playGesture(strokes: List<Stroke>, ox: Float, oy: Float, speed: Float) {
+        val sp = if (speed <= 0f) 1f else speed
+        val events = ArrayList<Ev>()
+        strokes.forEachIndexed { si, s ->
+            if (s.points.isEmpty()) return@forEachIndexed
+            val p0 = s.points.first()
+            events += Ev(p0.t / sp.toDouble(), si, Kind.DOWN, p0.x + ox, p0.y + oy)
+            for (j in 1 until s.points.size) {
+                val p = s.points[j]
+                events += Ev(p.t / sp.toDouble(), si, Kind.MOVE, p.x + ox, p.y + oy)
+            }
+            val last = s.points.last()
+            val upT = if (s.points.size == 1) p0.t + 40.0 else last.t.toDouble()
+            events += Ev(upT / sp + 0.001, si, Kind.UP, last.x + ox, last.y + oy)
+        }
+        events.sortWith(compareBy<Ev> { it.t }.thenBy { it.kind.ordinal })
+
+        val active = LinkedHashMap<Int, Ptr>()
+        var downTime = 0L
+        val start = now()
+        fun arrays(): Triple<IntArray, FloatArray, FloatArray> {
+            val v = active.values.toList()
+            return Triple(IntArray(v.size) { v[it].id }, FloatArray(v.size) { v[it].x }, FloatArray(v.size) { v[it].y })
+        }
+        for (e in events) {
+            val due = start + e.t.roundToLong()
+            val wait = due - now()
+            if (wait > 0) delay(wait)
+            when (e.kind) {
+                Kind.DOWN -> {
+                    val used = active.values.map { it.id }.toSet()
+                    val id = (0..9).first { it !in used }
+                    active[e.stroke] = Ptr(id, e.x, e.y)
+                    val (ids, xs, ys) = arrays()
+                    if (active.size == 1) {
+                        downTime = now()
+                        send(MotionEvent.ACTION_DOWN, downTime, ids, xs, ys)
+                    } else {
+                        val idx = active.size - 1
+                        send(MotionEvent.ACTION_POINTER_DOWN or (idx shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), downTime, ids, xs, ys)
+                    }
+                }
+                Kind.MOVE -> {
+                    val p = active[e.stroke] ?: continue
+                    p.x = e.x; p.y = e.y
+                    val (ids, xs, ys) = arrays()
+                    send(MotionEvent.ACTION_MOVE, downTime, ids, xs, ys)
+                }
+                Kind.UP -> {
+                    val p = active[e.stroke] ?: continue
+                    p.x = e.x; p.y = e.y
+                    val idx = active.keys.indexOf(e.stroke)
+                    val (ids, xs, ys) = arrays()
+                    if (active.size == 1) send(MotionEvent.ACTION_UP, downTime, ids, xs, ys)
+                    else send(MotionEvent.ACTION_POINTER_UP or (idx shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), downTime, ids, xs, ys)
+                    active.remove(e.stroke)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,65 @@
+package com.danielthemaniel.tapdroid.ui
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import com.danielthemaniel.tapdroid.shell.Shell
+import kotlinx.coroutines.flow.MutableStateFlow
+
+sealed class Screen {
+    data object Home : Screen()
+    data class Editor(val macroId: String) : Screen()
+    data object Settings : Screen()
+    /** macroId null = global variables only */
+    data class Variables(val macroId: String?) : Screen()
+}
+
+object Nav {
+    val screen = MutableStateFlow<Screen>(Screen.Home)
+    fun go(s: Screen) { screen.value = s }
+}
+
+/** Bumped on resume so permission cards recheck. */
+val resumeTick = mutableIntStateOf(0)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            TapDroidTheme {
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    val screen by Nav.screen.collectAsState()
+                    when (val s = screen) {
+                        is Screen.Home -> HomeScreen()
+                        is Screen.Editor -> {
+                            BackHandler { Nav.go(Screen.Home) }
+                            EditorScreen(s.macroId)
+                        }
+                        is Screen.Variables -> {
+                            BackHandler { Nav.go(if (s.macroId != null) Screen.Editor(s.macroId) else Screen.Home) }
+                            VariablesScreen(s.macroId)
+                        }
+                        is Screen.Settings -> {
+                            BackHandler { Nav.go(Screen.Home) }
+                            SettingsScreen()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Shell.refresh()
+        resumeTick.intValue++
+    }
+}

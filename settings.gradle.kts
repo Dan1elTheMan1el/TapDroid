@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "Tapline"
+rootProject.name = "TapDroid"
 include(":app")
