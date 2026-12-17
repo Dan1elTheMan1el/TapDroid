@@ -2,6 +2,10 @@
 
 Versions up to 0.5.1 were released as **Tapline** (package `com.tapline`).
 
+## [0.6.1]
+- Export macros (all, a selection, or one from its menu) to a .zip with their captured images and, optionally, global variables
+- Import macros from TapDroid or Tapline (0.5.2+) exports; nothing existing is overwritten
+
 ## [0.6.0]
 - Renamed to TapDroid; new package `com.danielthemaniel.tapdroid` (installs alongside Tapline)
 - Built-in update checker: checks GitHub releases, shows release notes, downloads and installs the new APK
