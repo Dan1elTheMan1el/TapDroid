@@ -36,6 +36,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             TapDroidTheme {
                 Surface(color = MaterialTheme.colorScheme.background) {
+                    androidx.compose.runtime.LaunchedEffect(Unit) {
+                        if (com.danielthemaniel.tapdroid.model.Settings.value.autoUpdateCheck) {
+                            com.danielthemaniel.tapdroid.update.UpdateChecker.check(applicationContext, force = false)
+                        }
+                    }
+                    UpdateDialogHost()
                     val screen by Nav.screen.collectAsState()
                     when (val s = screen) {
                         is Screen.Home -> HomeScreen()

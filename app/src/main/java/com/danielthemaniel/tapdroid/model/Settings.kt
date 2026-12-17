@@ -25,6 +25,7 @@ data class AppSettings(
     val matchScale: Float = 0.5f,
     val captureDelayMs: Int = 700,
     val vibrateOnStop: Boolean = true,
+    val autoUpdateCheck: Boolean = true,
 )
 
 object Settings {
@@ -47,6 +48,7 @@ object Settings {
             matchScale = prefs.getFloat("scale", d.matchScale),
             captureDelayMs = prefs.getInt("capDelay", d.captureDelayMs),
             vibrateOnStop = prefs.getBoolean("vibStop", d.vibrateOnStop),
+            autoUpdateCheck = prefs.getBoolean("autoUpdate", d.autoUpdateCheck),
         )
     }
 
@@ -67,6 +69,7 @@ object Settings {
             .putFloat("scale", s.matchScale)
             .putInt("capDelay", s.captureDelayMs)
             .putBoolean("vibStop", s.vibrateOnStop)
+            .putBoolean("autoUpdate", s.autoUpdateCheck)
             .apply()
     }
 

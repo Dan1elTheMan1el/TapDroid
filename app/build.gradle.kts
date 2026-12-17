@@ -18,6 +18,8 @@ android {
         versionCode = 10
         versionName = "0.6.0"
         ndk { abiFilters += listOf("arm64-v8a") }
+        // GitHub "owner/repo" whose releases the in-app updater checks
+        buildConfigField("String", "UPDATE_REPO", "\"Dan1elTheMan1el/TapDroid\"")
     }
 
     // Release signing: env vars (CI) or keystore.properties (local). Without a key, release builds use the debug key.

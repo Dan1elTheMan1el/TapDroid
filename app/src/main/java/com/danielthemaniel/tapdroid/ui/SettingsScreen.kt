@@ -67,6 +67,8 @@ fun SettingsScreen() {
                 "Time after tapping the capture notification, so the shade can close.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            SectionLabel("Updates")
+            UpdatesSection(s.autoUpdateCheck) { v -> set { it.copy(autoUpdateCheck = v) } }
             Spacer(Modifier.height(32.dp))
         }
     }
