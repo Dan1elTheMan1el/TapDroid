@@ -53,13 +53,14 @@ Without either, `assembleRelease` falls back to the debug key.
 ## Releasing
 
 1. Bump `versionCode` and `versionName` in `app/build.gradle.kts` and add a `## [x.y.z]` section to `CHANGELOG.md`.
-2. Commit, then tag and push: `git tag vX.Y.Z && git push origin main vX.Y.Z`.
-3. The **Release** workflow checks the tag matches `versionName`, runs the tests, signs the APK and
-   publishes it with the changelog section as release notes. Tags with a `-` (e.g. `v1.0.0-beta`) become pre-releases,
-   which the in-app updater skips.
+2. Push to `main`. The **Release** workflow sees the new version, runs the tests, signs the APK, publishes it with the
+   changelog section as release notes and creates the `vX.Y.Z` tag. (Pushing a `vX.Y.Z` tag yourself works too.)
+   Versions with a `-` (e.g. `1.0.0-beta`) become pre-releases, which the in-app updater skips.
 
 Repository secrets the workflow needs: `TAPDROID_KEYSTORE_BASE64` (base64 of the .jks),
 `TAPDROID_KEYSTORE_PASSWORD`, `TAPDROID_KEY_ALIAS`, `TAPDROID_KEY_PASSWORD`.
+
+Older version tags are listed in `.github/tags.txt`; the **Sync tags** workflow creates any that are missing.
 
 ## History
 

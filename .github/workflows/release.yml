@@ -1,10 +1,13 @@
 name: Release
 
-# Push a tag like v0.6.1 (matching versionName in app/build.gradle.kts) to build,
-# sign and publish an APK as a GitHub release. The in-app updater reads these releases.
+# Builds, signs and publishes TapDroid-<version>.apk as a GitHub release (the in-app updater reads these).
+# Runs when versionName changes on main (creating tag v<version> if it doesn't exist yet),
+# or when a v* tag is pushed, or manually.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+    paths: ["app/build.gradle.kts", ".github/workflows/release.yml"]
   workflow_dispatch:
     inputs:
       tag:
@@ -17,21 +20,38 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
-    env:
-      TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
 
-      - uses: actions/setup-java@v4
+      - name: Work out the tag
+        id: tag
+        run: |
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          if [ -n "${{ github.event.inputs.tag }}" ]; then TAG="${{ github.event.inputs.tag }}"
+          elif [ "${{ github.ref_type }}" = "tag" ]; then TAG="${{ github.ref_name }}"
+          else
+            TAG="v$VERSION"
+            if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+              echo "Tag $TAG already exists; nothing to release."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+
+      - if: steps.tag.outputs.skip != 'true'
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - if: steps.tag.outputs.skip != 'true'
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Check tag matches versionName
+        if: steps.tag.outputs.skip != 'true'
         run: |
           VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           echo "versionName=$VERSION, tag=$TAG"
@@ -41,6 +61,7 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Decode signing key
+        if: steps.tag.outputs.skip != 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.TAPDROID_KEYSTORE_BASE64 }}
         run: |
@@ -52,6 +73,7 @@ jobs:
           echo "TAPDROID_KEYSTORE=keystore/release.jks" >> "$GITHUB_ENV"
 
       - name: Test and build
+        if: steps.tag.outputs.skip != 'true'
         env:
           TAPDROID_KEYSTORE_PASSWORD: ${{ secrets.TAPDROID_KEYSTORE_PASSWORD }}
           TAPDROID_KEY_ALIAS: ${{ secrets.TAPDROID_KEY_ALIAS }}
@@ -59,12 +81,14 @@ jobs:
         run: ./gradlew --no-daemon testReleaseUnitTest assembleRelease
 
       - name: Rename APK
+        if: steps.tag.outputs.skip != 'true'
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/TapDroid-$VERSION.apk"
           sha256sum "dist/TapDroid-$VERSION.apk" | tee "dist/TapDroid-$VERSION.apk.sha256"
 
       - name: Release notes from CHANGELOG
+        if: steps.tag.outputs.skip != 'true'
         run: |
           awk -v v="$VERSION" '
             $0 ~ "^## \\[?"v"\\]?" {on=1; next}
@@ -74,9 +98,11 @@ jobs:
           [ -s dist/notes.md ] || echo "TapDroid $VERSION" > dist/notes.md
           cat dist/notes.md
 
-      - uses: softprops/action-gh-release@v2
+      - if: steps.tag.outputs.skip != 'true'
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
           name: TapDroid ${{ env.VERSION }}
           body_path: dist/notes.md
           prerelease: ${{ contains(env.TAG, '-') }}

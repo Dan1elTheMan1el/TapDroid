@@ -1,0 +1,33 @@
+name: Sync tags
+
+# Creates the tags listed in .github/tags.txt ("<tag> <commit>") that don't exist yet.
+# Tags pushed with the workflow token don't start other workflows, so no release builds run for them.
+on:
+  push:
+    branches: [main]
+    paths: [".github/tags.txt", ".github/workflows/sync-tags.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  tags:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Create missing tags
+        run: |
+          git fetch --tags origin
+          git fetch origin '+refs/heads/*:refs/remotes/origin/*'
+          while read -r tag sha; do
+            [ -z "$tag" ] && continue
+            case "$tag" in \#*) continue;; esac
+            if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+              echo "exists: $tag"
+            else
+              git tag "$tag" "$sha" && git push origin "refs/tags/$tag" && echo "created: $tag -> $sha"
+            fi
+          done < .github/tags.txt
