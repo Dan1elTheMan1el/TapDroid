@@ -14,8 +14,8 @@ so no root is needed and your own touches keep working while a macro runs.
   formula engine, e.g. `$dict[3] + 2 * $$globalVar`, plus text templates like `Found {$n}`
 - **Text:** paste, type or set field text, compare text similarity (0 to 1)
 - **System:** launch apps, Back/Home/Recents, notifications, vibration
-- **Virtual display:** run an app on a hidden second screen in a floating window; macros started while the window
-  floats run in it, so they keep tapping there while you use the phone normally
+- **Virtual display:** run an app on a hidden second screen in a floating window; while it's running (even minimized
+  or hidden) macros run in it, so they keep tapping there while you use the phone normally
 - Editor with copy/cut/paste, multi-select grouping and on-screen point/area picking
 
 ## Requirements

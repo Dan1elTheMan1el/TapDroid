@@ -401,7 +401,7 @@ class OverlayService : Service() {
     private var runStatus = VirtualWindow.RunUi(running = false, paused = false, status = "")
     private var statusClearJob: Job? = null
 
-    /** The button's macro would run in the virtual window (it's floating). */
+    /** Play/pause moves into the header while the window is open (the macro runs there either way). */
     private fun macroOnVirtual() = buttonRoot != null && VirtualScreen.isFloating
 
     /** Shows play/pause in the virtual window header (and hides the floating button) when they'd duplicate. */

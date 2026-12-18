@@ -2,6 +2,10 @@
 
 Versions up to 0.5.1 were released as **Tapline** (package `com.tapline`).
 
+## [0.7.3]
+- Macros run on the virtual display whenever it's running, including while its window is minimized or hidden;
+  only a stopped display sends them to the main screen
+
 ## [0.7.2]
 - Fix: waits and hold times were skipped on the virtual display while its window was showing. Preview drawing no longer
   blocks the display's frames, and presses there wait until the app has handled them

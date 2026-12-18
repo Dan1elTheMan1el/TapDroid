@@ -45,7 +45,7 @@ fun VirtualDisplayCard() {
             val info = vd
             if (info == null) {
                 Text(
-                    "Run an app on a hidden second screen. While its window is floating, macros you start run in it, so you can keep using your phone.",
+                    "Run an app on a hidden second screen. While it's running (shown, minimized or hidden), macros run in it, so you can keep using your phone.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Button(onClick = {

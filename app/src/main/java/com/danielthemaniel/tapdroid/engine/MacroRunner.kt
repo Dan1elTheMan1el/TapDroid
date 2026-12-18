@@ -104,9 +104,9 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                 }
                 publish(force = true)
                 val svc = Shell.require()
-                // A floating virtual display window takes the run; otherwise the main screen does.
-                displayId = if (com.danielthemaniel.tapdroid.vdisplay.VirtualScreen.isFloating)
-                    com.danielthemaniel.tapdroid.vdisplay.VirtualScreen.displayId ?: 0 else 0
+                // While the virtual display exists (shown, minimized or hidden) the run goes there;
+                // only once it's stopped does the main screen take over.
+                displayId = com.danielthemaniel.tapdroid.vdisplay.VirtualScreen.displayId ?: 0
                 val touch = TouchInjector(svc, displayId)
                 try {
                     runList(macro.steps, touch)

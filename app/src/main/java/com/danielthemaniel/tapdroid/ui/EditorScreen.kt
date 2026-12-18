@@ -145,8 +145,8 @@ fun startPick(ctx: Context, req: CaptureBus.Request): Boolean {
         Toast.makeText(ctx, "Connect Shizuku first", Toast.LENGTH_LONG).show()
         return false
     }
-    // With the virtual display window floating, picking and recording happen there.
-    if (VirtualScreen.isFloating) {
+    // While the virtual display is running, picking and recording happen there.
+    if (VirtualScreen.isRunning) {
         CaptureBus.pending.value = req.copy(virtual = true)
         if (req.kind == CaptureBus.Kind.GESTURE) {
             OverlayService.recordVirtual(ctx)
