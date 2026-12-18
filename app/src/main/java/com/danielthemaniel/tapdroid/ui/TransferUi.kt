@@ -68,6 +68,7 @@ fun TransferMenu() {
     Box {
         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text("Action log") }, onClick = { menu = false; Nav.go(Screen.Log(null)) })
             DropdownMenuItem(text = { Text("Import macros") }, onClick = {
                 menu = false
                 importLauncher.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed"))

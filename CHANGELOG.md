@@ -2,6 +2,13 @@
 
 Versions up to 0.5.1 were released as **Tapline** (package `com.tapline`).
 
+## [0.8.0]
+- Action log (home menu, or the info icon in the editor): every step, tap, swipe, gesture, key, wait and screen check of
+  the last 10 runs with millisecond timestamps, the gap since the previous entry, and which screen the run targeted
+- Touches report actual vs requested hold/duration, how many events were sent, and any Android refused
+- Failed image searches report their best score and where it was; failed text searches report what OCR read
+- Copy or share a run's log as text
+
 ## [0.7.3]
 - Macros run on the virtual display whenever it's running, including while its window is minimized or hidden;
   only a stopped display sends them to the main screen

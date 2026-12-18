@@ -12,20 +12,40 @@ class TouchInjector(private val svc: IShellService, private val displayId: Int =
 
     private fun now() = SystemClock.uptimeMillis()
 
+    /** Injection calls Android refused during the current tap/swipe/gesture. */
+    private var failed = 0
+    private var sent = 0
+    private var slowest = 0L
+
     private fun send(action: Int, down: Long, ids: IntArray, xs: FloatArray, ys: FloatArray) {
-        if (displayId == 0) svc.injectTouch(action, down, now(), ids, xs, ys)
-        else svc.injectTouchOn(displayId, action, down, now(), ids, xs, ys)
+        val t0 = now()
+        val ok = if (displayId == 0) svc.injectTouch(action, down, t0, ids, xs, ys)
+        else svc.injectTouchOn(displayId, action, down, t0, ids, xs, ys)
+        val took = now() - t0
+        sent++
+        if (!ok) failed++
+        if (took > slowest) slowest = took
     }
 
+    private fun resetStats() { failed = 0; sent = 0; slowest = 0 }
+
+    private fun stats(): String =
+        "$sent events" + (if (failed > 0) ", $failed REFUSED" else "") + (if (slowest >= 20) ", slowest injection ${slowest}ms" else "")
+
+    private fun p(x: Float, y: Float) = "(${x.toInt()}, ${y.toInt()})"
+
     suspend fun tap(x: Float, y: Float, holdMs: Long) {
+        resetStats()
         val down = now()
         val ids = intArrayOf(0)
         send(MotionEvent.ACTION_DOWN, down, ids, floatArrayOf(x), floatArrayOf(y))
         delay(max(holdMs, 10))
         send(MotionEvent.ACTION_UP, down, ids, floatArrayOf(x), floatArrayOf(y))
+        RunLog.add(RunLog.Kind.TOUCH, "Tap ${p(x, y)} held ${now() - down}ms (asked $holdMs) | ${stats()}")
     }
 
     suspend fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) {
+        resetStats()
         val down = now()
         val ids = intArrayOf(0)
         send(MotionEvent.ACTION_DOWN, down, ids, floatArrayOf(x1), floatArrayOf(y1))
@@ -39,6 +59,7 @@ class TouchInjector(private val svc: IShellService, private val displayId: Int =
             send(MotionEvent.ACTION_MOVE, down, ids, floatArrayOf(x1 + (x2 - x1) * f), floatArrayOf(y1 + (y2 - y1) * f))
         }
         send(MotionEvent.ACTION_UP, down, ids, floatArrayOf(x2), floatArrayOf(y2))
+        RunLog.add(RunLog.Kind.TOUCH, "Swipe ${p(x1, y1)} to ${p(x2, y2)} took ${now() - down}ms (asked $durationMs) | ${stats()}")
     }
 
     private enum class Kind { DOWN, MOVE, UP }
@@ -47,6 +68,7 @@ class TouchInjector(private val svc: IShellService, private val displayId: Int =
 
     /** Plays recorded strokes (coordinates relative to origin, times relative to gesture start). */
     suspend fun playGesture(strokes: List<Stroke>, ox: Float, oy: Float, speed: Float) {
+        resetStats()
         val sp = if (speed <= 0f) 1f else speed
         val events = ArrayList<Ev>()
         strokes.forEachIndexed { si, s ->
@@ -105,5 +127,11 @@ class TouchInjector(private val svc: IShellService, private val displayId: Int =
                 }
             }
         }
+        val first = strokes.firstOrNull()?.points?.firstOrNull()
+        RunLog.add(
+            RunLog.Kind.TOUCH,
+            "Gesture ${strokes.size} strokes from ${p((first?.x ?: 0f) + ox, (first?.y ?: 0f) + oy)} took ${now() - start}ms " +
+                "(expected ${((events.lastOrNull()?.t ?: 0.0)).roundToLong()}ms at ${sp}x) | ${stats()}"
+        )
     }
 }

@@ -24,6 +24,8 @@ import kotlin.math.roundToInt
 data class MatchResult(val point: Pt, val score: Double = 1.0, val text: String? = null)
 
 object Detector {
+    /** Details of the last search (best score/location, what OCR read), for the action log. */
+    @Volatile var lastDebug: String = ""
     private var cvReady = false
     private val templates = HashMap<String, Mat>()
     private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
@@ -110,9 +112,12 @@ object Detector {
             Imgproc.matchTemplate(src, t, result, Imgproc.TM_CCOEFF_NORMED)
             val mm = Core.minMaxLoc(result)
             val score = mm.maxVal
-            if (score.isNaN() || score < c.threshold) return null
             val x = r.left + (mm.maxLoc.x / usedScale).roundToInt() + tmpl.cols() / 2
             val y = r.top + (mm.maxLoc.y / usedScale).roundToInt() + tmpl.rows() / 2
+            lastDebug = "best %.3f at (%d, %d), need %.2f, searched (%d, %d)-(%d, %d) of %dx%d".format(
+                if (score.isNaN()) 0.0 else score, x, y, c.threshold, r.left, r.top, r.right, r.bottom, shot.width, shot.height,
+            )
+            if (score.isNaN() || score < c.threshold) return null
             return MatchResult(Pt(x, y), score)
         } finally {
             result.release()
@@ -167,6 +172,8 @@ object Detector {
         }
         val all = rx.find(text.text)
         if (all != null) return out(all, null)
+        lastDebug = "OCR read ${text.textBlocks.sumOf { it.lines.size }} lines in (${r.left}, ${r.top})-(${r.right}, ${r.bottom}): " +
+            text.text.replace("\n", " | ").take(160)
         return null
     }
 

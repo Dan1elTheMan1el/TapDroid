@@ -35,6 +35,7 @@ import com.danielthemaniel.tapdroid.vdisplay.VirtualScreen
 import android.content.Intent
 import com.danielthemaniel.tapdroid.expr.*
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -291,6 +292,7 @@ fun EditorScreen(macroId: String) {
                 actions = {
                     IconButton(onClick = { renaming = true }) { Icon(Icons.Default.Edit, "Rename") }
                     IconButton(onClick = { Nav.go(Screen.Variables(macroId)) }) { Icon(Icons.Default.List, "Variables") }
+                    IconButton(onClick = { Nav.go(Screen.Log(macroId)) }) { Icon(Icons.Default.Info, "Action log") }
                     IconButton(onClick = { launchButton(ctx, macro) }) { Icon(Icons.Default.PlayArrow, "Show floating button") }
                 },
             )

@@ -89,7 +89,11 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
         paused.value = false
         macroId = macro.id
         val g = ++gen
-        fun end(s: Status) { if (g == gen) _status.value = s }
+        fun end(s: Status) {
+            if (g != gen) return
+            _status.value = s
+            if (s is Status.Ended) RunLog.end(s.message, s.error)
+        }
         val runScope = Scope()
         vars = runScope
         job = scope.launch(Dispatchers.Default) {
@@ -107,6 +111,10 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                 // While the virtual display exists (shown, minimized or hidden) the run goes there;
                 // only once it's stopped does the main screen take over.
                 displayId = com.danielthemaniel.tapdroid.vdisplay.VirtualScreen.displayId ?: 0
+                RunLog.begin(macro.name, if (displayId != 0) {
+                    val vi = com.danielthemaniel.tapdroid.vdisplay.VirtualScreen.info.value
+                    "virtual display $displayId (${vi?.width}x${vi?.height}, ${vi?.appLabel ?: "no app"})"
+                } else "main screen")
                 val touch = TouchInjector(svc, displayId)
                 try {
                     runList(macro.steps, touch)
@@ -222,7 +230,18 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
         val start = SystemClock.uptimeMillis()
         while (true) {
             checkpoint()
+            val t0 = SystemClock.uptimeMillis()
+            Detector.lastDebug = ""
             val r = detect(c)
+            val took = SystemClock.uptimeMillis() - t0
+            val what = when (c) { is Condition.Image -> "Image"; is Condition.Text -> "Text"; is Condition.Expr -> "Formula" }
+            RunLog.add(
+                RunLog.Kind.CHECK,
+                if (r != null) "$what found at (${r.point.x}, ${r.point.y})" +
+                    (if (c is Condition.Image) " score %.3f".format(r.score) else "") +
+                    (r.text?.let { " text \"${it.take(60)}\"" } ?: "") + " in ${took}ms"
+                else "$what not found in ${took}ms" + Detector.lastDebug.let { if (it.isBlank()) "" else ": $it" },
+            )
             if (r != null) {
                 if (c !is Condition.Expr) save(c.saveVar, Value.Point(r.point.x.toDouble(), r.point.y.toDouble()))
                 if (c is Condition.Text && r.text != null) save(c.saveTextVar, Value.Str(r.text))
@@ -252,7 +271,10 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                 val e = entering
                 entering = null
                 val jumpIn = e != null && step !is Step.Label
-                if (!jumpIn) setLabel("$num ${step.title()}")
+                if (!jumpIn) {
+                    setLabel("$num ${step.title()}")
+                    RunLog.add(RunLog.Kind.STEP, "$num ${step.title()}: ${step.summary()}")
+                } else RunLog.add(RunLog.Kind.INFO, "Entering $num ${step.title()} to reach label \"$e\"")
                 try {
                     exec(step, touch, num, if (jumpIn) e else null)
                 } catch (x: ExprException) {
@@ -264,6 +286,7 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                 if (idx < 0) throw g
                 i = idx
                 entering = g.label
+                RunLog.add(RunLog.Kind.INFO, "Go to \"${g.label}\" (step $prefix${idx + 1})")
                 yield()
             }
         }
@@ -319,7 +342,10 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
             is Step.WaitTime -> {
                 val lo = long(step.ms)
                 val hi = long(step.maxMs)
-                sleep(if (hi > lo) Random.nextLong(lo, hi + 1) else lo)
+                val ms = if (hi > lo) Random.nextLong(lo, hi + 1) else lo
+                val t0 = SystemClock.uptimeMillis()
+                sleep(ms)
+                RunLog.add(RunLog.Kind.WAIT, "Waited ${SystemClock.uptimeMillis() - t0}ms (asked $ms)")
             }
             is Step.WaitFor -> {
                 val r = waitFor(step.condition, long(step.timeoutMs), long(step.pollMs), once = false)
@@ -327,7 +353,10 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                     throw StopSignal("Timed out at step $num (${step.title()})")
                 }
             }
-            is Step.VarOp -> varOp(step)
+            is Step.VarOp -> {
+                varOp(step)
+                RunLog.add(RunLog.Kind.INFO, "${step.target} = ${runCatching { vars.read(ref(step.target)) }.getOrNull()?.literal()?.take(120) ?: "(deleted)"}")
+            }
             is Step.SetVar -> save(step.name, resolve(step.value).let { Value.Point(it.x.toDouble(), it.y.toDouble()) })
             is Step.RandomPoint -> {
                 val a = box(step.area) ?: throw StopSignal("Random point step $num has no area")
@@ -341,7 +370,10 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                 val p = if (t > 0) kotlinx.coroutines.withTimeoutOrNull(t) { hook(step.block) } else hook(step.block)
                 if (p == null) {
                     if (step.onTimeout == OnTimeout.STOP) throw StopSignal("No tap within ${t} ms (step $num)")
-                } else save(step.saveVar, Value.Point(p.x.toDouble(), p.y.toDouble()))
+                } else {
+                    RunLog.add(RunLog.Kind.CHECK, "Captured tap at (${p.x}, ${p.y})")
+                    save(step.saveVar, Value.Point(p.x.toDouble(), p.y.toDouble()))
+                }
             }
             is Step.CompareText -> {
                 val x = com.danielthemaniel.tapdroid.expr.TextSim.normalize(text(step.a), step.ignoreCase, step.ignoreSpaces)
@@ -371,7 +403,10 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                     Shell.require().exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
                 }
             }
-            is Step.Key -> Shell.require().injectKeyOn(displayId, step.key.code, 0)
+            is Step.Key -> {
+                val ok = Shell.require().injectKeyOn(displayId, step.key.code, 0)
+                RunLog.add(RunLog.Kind.TOUCH, "Key ${step.key.label}" + if (ok) "" else " REFUSED")
+            }
             is Step.Notify -> {
                 val nm = ctx.getSystemService(NotificationManager::class.java)
                 val n = NotificationCompat.Builder(ctx, TapDroidApp.CH_MACRO)
