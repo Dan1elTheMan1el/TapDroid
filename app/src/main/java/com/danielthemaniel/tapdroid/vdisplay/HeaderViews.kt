@@ -15,7 +15,7 @@ import kotlin.math.min
 
 /** Small drawn icons for the window header (traffic lights and plain glyphs). No emoji or fonts. */
 class HeaderIcon(ctx: Context, kind: Kind) : View(ctx) {
-    enum class Kind { CLOSE, MINIMIZE, EXPAND, BACK, PLAY, PAUSE, DONE }
+    enum class Kind { CLOSE, MINIMIZE, EXPAND, BACK, PLAY, PAUSE, DONE, GHOST, GHOST_ON }
 
     var kind: Kind = kind
         set(v) { field = v; contentDescription = v.name.lowercase(); invalidate() }
@@ -75,6 +75,28 @@ class HeaderIcon(ctx: Context, kind: Kind) : View(ctx) {
                 path.moveTo(cx + g * 0.5f, cy - g); path.lineTo(cx - g * 0.5f, cy); path.lineTo(cx + g * 0.5f, cy + g)
                 c.drawPath(path, stroke)
             }
+            Kind.GHOST, Kind.GHOST_ON -> {
+                // little ghost: round head, wavy hem, two eyes; filled blue while ghost mode is on
+                val on = kind == Kind.GHOST_ON
+                val g = s * 0.19f
+                path.reset()
+                path.moveTo(cx - g, cy + g)
+                path.lineTo(cx - g, cy - g * 0.1f)
+                path.arcTo(cx - g, cy - g * 1.1f, cx + g, cy + g * 0.9f, 180f, 180f, false)
+                path.lineTo(cx + g, cy + g)
+                path.lineTo(cx + g * 0.5f, cy + g * 0.65f)
+                path.lineTo(cx, cy + g)
+                path.lineTo(cx - g * 0.5f, cy + g * 0.65f)
+                path.close()
+                if (on) {
+                    fill.color = Color.rgb(79, 195, 247); c.drawPath(path, fill)
+                } else {
+                    stroke.color = Color.argb(220, 255, 255, 255); stroke.strokeWidth = s * 0.06f; c.drawPath(path, stroke)
+                }
+                fill.color = if (on) Color.rgb(20, 24, 30) else Color.argb(220, 255, 255, 255)
+                c.drawCircle(cx - g * 0.38f, cy - g * 0.15f, g * 0.16f, fill)
+                c.drawCircle(cx + g * 0.38f, cy - g * 0.15f, g * 0.16f, fill)
+            }
             Kind.PLAY -> {
                 fill.color = Color.rgb(102, 187, 106)
                 val g = s * 0.17f
@@ -100,10 +122,12 @@ class HeaderIcon(ctx: Context, kind: Kind) : View(ctx) {
 @SuppressLint("ClickableViewAccessibility")
 class DragHeader(
     ctx: Context,
-    private val onStart: () -> Unit,
+    onStart: () -> Unit,
     private val onMove: (dx: Int, dy: Int) -> Unit,
     private val onEnd: () -> Unit,
 ) : LinearLayout(ctx) {
+    /** Called when a touch starts (before any drag). */
+    var onStartHook: () -> Unit = onStart
     private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
@@ -116,7 +140,7 @@ class DragHeader(
 
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; dragging = false; onStart() }
+            MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; dragging = false; onStartHook() }
             MotionEvent.ACTION_MOVE -> return beginIfFar(e)
         }
         return false
@@ -124,7 +148,7 @@ class DragHeader(
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; dragging = false; onStart() }
+            MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; dragging = false; onStartHook() }
             MotionEvent.ACTION_MOVE -> if (beginIfFar(e)) onMove((e.rawX - downX).toInt(), (e.rawY - downY).toInt())
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { if (dragging) onEnd(); dragging = false }
         }

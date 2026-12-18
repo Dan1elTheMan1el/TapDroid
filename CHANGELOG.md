@@ -2,6 +2,13 @@
 
 Versions up to 0.5.1 were released as **Tapline** (package `com.tapline`).
 
+## [0.8.2]
+- Window header scales with the window (icons shrink, step text hides when narrow); minimum width is now 60dp
+- Ghost button: makes the window see-through and lets taps pass to the app underneath; header stays usable.
+  Opacity in Settings > Virtual display (up to 80%, Android's limit for pass-through)
+- Taps sent to the virtual display (yours or a macro's) no longer take focus from the main screen on Android 14+,
+  so typing elsewhere keeps its keyboard
+
 ## [0.8.1]
 - Virtual display: short pause after each image/text match (default 200 ms, Settings > Virtual display). Checks there take
   ~30 ms versus ~250 ms for a main-screen screenshot, so macros were tapping buttons that were still animating in

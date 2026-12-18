@@ -27,6 +27,8 @@ object VirtualDisplays {
     private const val FLAG_TOUCH_FEEDBACK_DISABLED = 1 shl 13
     private const val FLAG_OWN_FOCUS = 1 shl 14
     private const val FLAG_DEVICE_DISPLAY_GROUP = 1 shl 15
+    /** Touching/injecting into this display doesn't take focus (and the keyboard) away from the main screen. */
+    private const val FLAG_STEAL_TOP_FOCUS_DISABLED = 1 shl 16
 
     private const val SHELL = "com.android.shell"
 
@@ -56,17 +58,23 @@ object VirtualDisplays {
         if (Build.VERSION.SDK_INT >= 33) {
             flags = flags or FLAG_TRUSTED or FLAG_OWN_DISPLAY_GROUP or FLAG_ALWAYS_UNLOCKED or FLAG_TOUCH_FEEDBACK_DISABLED
         }
-        if (Build.VERSION.SDK_INT >= 34) flags = flags or FLAG_OWN_FOCUS or FLAG_DEVICE_DISPLAY_GROUP
+        if (Build.VERSION.SDK_INT >= 34) flags = flags or FLAG_OWN_FOCUS or FLAG_DEVICE_DISPLAY_GROUP or FLAG_STEAL_TOP_FOCUS_DISABLED
 
         val ctor = DisplayManager::class.java.getDeclaredConstructor(Context::class.java)
         ctor.isAccessible = true
         val dm = ctor.newInstance(ShellContext(systemContext()))
-        return try {
-            dm.createVirtualDisplay(name, width, height, dpi, surface, flags)
-        } catch (e: SecurityException) {
-            // Older builds without the trusted-display permission path: retry with basic flags.
-            dm.createVirtualDisplay(name, width, height, dpi, surface,
-                FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH)
-        } ?: throw IllegalStateException("The system refused to create the virtual display")
+        // Try the full set first, then drop the newest flags, then fall back to basics.
+        val attempts = listOf(
+            flags,
+            flags and FLAG_STEAL_TOP_FOCUS_DISABLED.inv(),
+            FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH,
+        ).distinct()
+        var last: Exception? = null
+        for (f in attempts) {
+            try {
+                dm.createVirtualDisplay(name, width, height, dpi, surface, f)?.let { return it }
+            } catch (e: SecurityException) { last = e } catch (e: IllegalArgumentException) { last = e }
+        }
+        throw IllegalStateException("The system refused to create the virtual display: ${last?.message}")
     }
 }

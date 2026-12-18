@@ -76,6 +76,14 @@ fun SettingsScreen() {
                     "that are still animating in. This pause after each match keeps them behaving like on the main screen.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            SliderRow("Ghost mode opacity", s.ghostOpacity, 0.1f..0.8f, format = { "${(it * 100).roundToInt()}%" }) { v ->
+                set { it.copy(ghostOpacity = (v * 20).roundToInt() / 20f) }
+            }
+            Text(
+                "The ghost button in the window header makes it see-through and lets taps reach the app underneath. " +
+                    "Android only allows that up to 80% opacity.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             SectionLabel("Updates")
             UpdatesSection(s.autoUpdateCheck) { v -> set { it.copy(autoUpdateCheck = v) } }
             Spacer(Modifier.height(32.dp))

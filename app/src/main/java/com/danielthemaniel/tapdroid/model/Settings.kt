@@ -28,6 +28,8 @@ data class AppSettings(
     val autoUpdateCheck: Boolean = true,
     /** Pause after an image/text match on the virtual display, where checks are far faster than screenshots. */
     val virtualSettleMs: Int = 200,
+    /** Window opacity in ghost mode (max 0.8: Android blocks touches through more opaque overlays). */
+    val ghostOpacity: Float = 0.4f,
 )
 
 object Settings {
@@ -52,6 +54,7 @@ object Settings {
             vibrateOnStop = prefs.getBoolean("vibStop", d.vibrateOnStop),
             autoUpdateCheck = prefs.getBoolean("autoUpdate", d.autoUpdateCheck),
             virtualSettleMs = prefs.getInt("vSettle", d.virtualSettleMs),
+            ghostOpacity = prefs.getFloat("ghostAlpha", d.ghostOpacity),
         )
     }
 
@@ -74,6 +77,7 @@ object Settings {
             .putBoolean("vibStop", s.vibrateOnStop)
             .putBoolean("autoUpdate", s.autoUpdateCheck)
             .putInt("vSettle", s.virtualSettleMs)
+            .putFloat("ghostAlpha", s.ghostOpacity)
             .apply()
     }
 

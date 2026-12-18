@@ -16,11 +16,14 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.danielthemaniel.tapdroid.model.Settings
 import com.danielthemaniel.tapdroid.overlay.DragTapHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** Floating window (or bubble) showing the virtual display. Touches inside go to the app on it. */
@@ -52,17 +55,27 @@ class VirtualWindow(
 
     fun attach() {
         if (job != null) return
+        // Live ghost-opacity changes from Settings.
+        scope.launch {
+            Settings.state.map { it.ghostOpacity }.distinctUntilChanged().collect { a ->
+                val cp = contentParams ?: return@collect
+                if (shownGhost && content != null) {
+                    cp.alpha = a.coerceIn(0.05f, 0.8f)
+                    try { content?.let { wm.updateViewLayout(it, cp) } } catch (_: Throwable) {}
+                }
+            }
+        }
         job = scope.launch {
-            combine(VirtualScreen.info, VirtualScreen.mode, VirtualScreen.recording, runUi) { i, m, r, u -> State(i, m, r, u) }
+            combine(VirtualScreen.info, VirtualScreen.mode, VirtualScreen.recording, runUi, VirtualScreen.ghost) { i, m, r, u, g -> State(i, m, r, u, g) }
                 .collect { st ->
                     val info = st.info
                     if (info == null) { remove(); shownMode = null; return@collect }
                     val hasPlay = st.run != null
-                    if (st.mode != shownMode || st.recording != shownRecording || hasPlay != shownHasPlay || root == null) {
+                    if (st.mode != shownMode || st.recording != shownRecording || hasPlay != shownHasPlay || st.ghost != shownGhost || root == null) {
                         remove()
-                        shownMode = st.mode; shownRecording = st.recording; shownHasPlay = hasPlay
+                        shownMode = st.mode; shownRecording = st.recording; shownHasPlay = hasPlay; shownGhost = st.ghost
                         when (st.mode) {
-                            VirtualScreen.Mode.WINDOW -> showWindow(info, st.recording, hasPlay)
+                            VirtualScreen.Mode.WINDOW -> showWindow(info, st.recording, hasPlay, st.ghost && !st.recording)
                             VirtualScreen.Mode.BUBBLE -> showBubble()
                             VirtualScreen.Mode.HIDDEN -> {}
                         }
@@ -79,7 +92,8 @@ class VirtualWindow(
 
     private fun remove() {
         root?.let { try { wm.removeView(it) } catch (_: Throwable) {} }
-        root = null
+        root2?.let { try { wm.removeView(it) } catch (_: Throwable) {} }
+        root = null; root2 = null; header = null; content = null
         VirtualScreen.setPreview(null)
     }
 
@@ -90,7 +104,8 @@ class VirtualWindow(
         PixelFormat.TRANSLUCENT,
     ).apply { gravity = Gravity.TOP or Gravity.START; this.x = x; this.y = y }
 
-    private data class State(val info: VirtualScreen.Info?, val mode: VirtualScreen.Mode, val recording: Boolean, val run: RunUi?)
+    private data class State(val info: VirtualScreen.Info?, val mode: VirtualScreen.Mode, val recording: Boolean, val run: RunUi?, val ghost: Boolean)
+    private var shownGhost = false
 
     private fun updateRun(run: RunUi?) {
         playIcon?.kind = if (run?.running == true && !run.paused) HeaderIcon.Kind.PAUSE else HeaderIcon.Kind.PLAY
@@ -102,35 +117,50 @@ class VirtualWindow(
         setOnClickListener { onClick() }
     }
 
-    private fun showWindow(info: VirtualScreen.Info, recording: Boolean, hasPlay: Boolean) {
+    /** Header and picture are separate windows, so ghost mode can let taps through the picture while the header stays usable. */
+    private fun showWindow(info: VirtualScreen.Info, recording: Boolean, hasPlay: Boolean, ghost: Boolean) {
         val screenW = ctx.resources.displayMetrics.widthPixels
-        val width = prefs.getInt("w", (screenW * 0.45f).toInt()).coerceIn(dp(140), screenW)
-        val p = overlayParams(prefs.getInt("x", dp(12)), prefs.getInt("y", dp(120)))
+        val minW = dp(60)
+        var width = prefs.getInt("w", (screenW * 0.45f).toInt()).coerceIn(minW, screenW)
+        fun iconSize(w: Int) = (w / 7).coerceIn(dp(11), dp(30))
+        fun headerH(w: Int) = iconSize(w) + dp(2)
+        fun previewHeight(w: Int) = (w.toLong() * info.height / info.width).toInt()
 
-        val col = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(20, 24, 30)); cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), if (recording) Color.rgb(239, 83, 80) else Color.rgb(79, 195, 247))
-            }
-            setPadding(dp(2), dp(2), dp(2), dp(2))
+        val hp = overlayParams(prefs.getInt("x", dp(12)), prefs.getInt("y", dp(120)))
+        hp.width = width; hp.height = headerH(width)
+        val cp = overlayParams(hp.x, hp.y + hp.height)
+        cp.width = width; cp.height = previewHeight(width)
+        if (ghost) {
+            cp.flags = cp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            // Android only lets touches pass through another app's overlay at <= 80% opacity.
+            cp.alpha = Settings.value.ghostOpacity.coerceIn(0.05f, 0.8f)
+            hp.alpha = 0.9f
         }
 
-        // Header: macOS-style lights on the left, icons on the right. Drag anywhere on it to move the window.
-        var sx = 0; var sy = 0
+        val accent = if (recording) Color.rgb(239, 83, 80) else if (ghost) Color.argb(120, 79, 195, 247) else Color.rgb(79, 195, 247)
+        val icons = ArrayList<View>()
+
         val bar = DragHeader(
             ctx,
-            onStart = { sx = p.x; sy = p.y },
+            onStart = {},
             onMove = { dx, dy ->
-                p.x = sx + dx; p.y = sy + dy
-                try { wm.updateViewLayout(col, p) } catch (_: Throwable) {}
+                hp.x = startX + dx; hp.y = startY + dy
+                cp.x = hp.x; cp.y = hp.y + hp.height
+                relayout(hp, cp)
             },
-            onEnd = { prefs.edit().putInt("x", p.x).putInt("y", p.y).apply() },
+            onEnd = { prefs.edit().putInt("x", hp.x).putInt("y", hp.y).apply() },
         ).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(1), dp(4), dp(1))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(20, 24, 30))
+                val r = dp(8).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
         }
+        bar.onStartHook = { startX = hp.x; startY = hp.y }
+
+        fun add(kind: HeaderIcon.Kind, onClick: () -> Unit): HeaderIcon = icon(kind, onClick).also { icons += it; bar.addView(it) }
         val status = TextView(ctx).apply {
             setTextColor(if (recording) Color.rgb(255, 95, 87) else Color.argb(170, 255, 255, 255))
             textSize = 11f
@@ -140,27 +170,31 @@ class VirtualWindow(
             text = if (recording) "Recording" else ""
         }
         if (recording) {
-            bar.addView(icon(HeaderIcon.Kind.CLOSE) { VirtualScreen.cancelRecording() })
+            add(HeaderIcon.Kind.CLOSE) { VirtualScreen.cancelRecording() }
             bar.addView(status, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            bar.addView(icon(HeaderIcon.Kind.DONE) { VirtualScreen.finishRecording() })
+            add(HeaderIcon.Kind.DONE) { VirtualScreen.finishRecording() }
             statusText = null; playIcon = null
         } else {
             // Like macOS: red closes the window (the app keeps running), yellow minimizes, green goes full screen.
-            bar.addView(icon(HeaderIcon.Kind.CLOSE) { VirtualScreen.mode.value = VirtualScreen.Mode.HIDDEN })
-            bar.addView(icon(HeaderIcon.Kind.MINIMIZE) { VirtualScreen.mode.value = VirtualScreen.Mode.BUBBLE })
-            bar.addView(icon(HeaderIcon.Kind.EXPAND) { onOpenNormally() })
+            add(HeaderIcon.Kind.CLOSE) { VirtualScreen.mode.value = VirtualScreen.Mode.HIDDEN }
+            add(HeaderIcon.Kind.MINIMIZE) { VirtualScreen.mode.value = VirtualScreen.Mode.BUBBLE }
+            add(HeaderIcon.Kind.EXPAND) { onOpenNormally() }
             bar.addView(status, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             statusText = status
-            bar.addView(icon(HeaderIcon.Kind.BACK) { VirtualScreen.pressKey(KeyEvent.KEYCODE_BACK) })
-            playIcon = if (hasPlay) icon(HeaderIcon.Kind.PLAY) { onPlayPause() }.also { pi ->
+            add(if (ghost) HeaderIcon.Kind.GHOST_ON else HeaderIcon.Kind.GHOST) { VirtualScreen.ghost.value = !VirtualScreen.ghost.value }
+            add(HeaderIcon.Kind.BACK) { VirtualScreen.pressKey(KeyEvent.KEYCODE_BACK) }
+            playIcon = if (hasPlay) add(HeaderIcon.Kind.PLAY) { onPlayPause() }.also { pi ->
                 pi.setOnLongClickListener { onStopMacro(); true }
-                bar.addView(pi)
             } else null
         }
-        col.addView(bar, LinearLayout.LayoutParams(width, LinearLayout.LayoutParams.WRAP_CONTENT))
 
-        // Live picture of the display; touches are forwarded to it.
-        val frame = FrameLayout(ctx)
+        // Live picture of the display; touches are forwarded to it (unless ghosted).
+        val frame = FrameLayout(ctx).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(20, 24, 30))
+                setStroke(dp(1), accent)
+            }
+        }
         val sv = SurfaceView(ctx)
         sv.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(h: SurfaceHolder) = VirtualScreen.setPreview(h)
@@ -168,34 +202,62 @@ class VirtualWindow(
             override fun surfaceDestroyed(h: SurfaceHolder) = VirtualScreen.setPreview(null)
         })
         sv.setOnTouchListener { v, e -> VirtualScreen.onWindowTouch(e, v.width, v.height); true }
-        fun previewHeight(w: Int) = (w.toLong() * info.height / info.width).toInt()
-        frame.addView(sv, FrameLayout.LayoutParams(width, previewHeight(width)))
+        frame.addView(sv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
-        // Resize handle (bottom-right corner).
+        val handleSize = { w: Int -> (w / 8).coerceIn(dp(12), dp(22)) }
         val handle = View(ctx).apply {
             background = GradientDrawable().apply { setColor(Color.argb(170, 79, 195, 247)); cornerRadius = dp(4).toFloat() }
+            visibility = if (ghost) View.GONE else View.VISIBLE
         }
-        frame.addView(handle, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.BOTTOM or Gravity.END))
-        col.addView(frame)
+        frame.addView(handle, FrameLayout.LayoutParams(handleSize(width), handleSize(width), Gravity.BOTTOM or Gravity.END))
+
+        fun applySize(w: Int) {
+            width = w
+            val isz = iconSize(w)
+            icons.forEach { it.layoutParams = LinearLayout.LayoutParams(isz, isz) }
+            status.visibility = if (w < dp(170)) View.GONE else View.VISIBLE
+            bar.setPadding(isz / 6, 0, isz / 6, 0)
+            hp.width = w; hp.height = headerH(w)
+            cp.width = w; cp.height = previewHeight(w)
+            cp.x = hp.x; cp.y = hp.y + hp.height
+            handle.layoutParams = FrameLayout.LayoutParams(handleSize(w), handleSize(w), Gravity.BOTTOM or Gravity.END)
+        }
+        applySize(width)
 
         var startW = 0
         var downX = 0f
         handle.setOnTouchListener { _, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { startW = sv.layoutParams.width; downX = e.rawX }
+                MotionEvent.ACTION_DOWN -> { startW = width; downX = e.rawX }
                 MotionEvent.ACTION_MOVE -> {
-                    val w = (startW + (e.rawX - downX).toInt()).coerceIn(dp(140), screenW)
-                    sv.layoutParams = FrameLayout.LayoutParams(w, previewHeight(w))
-                    bar.layoutParams = LinearLayout.LayoutParams(w, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    applySize((startW + (e.rawX - downX).toInt()).coerceIn(minW, screenW))
+                    relayout(hp, cp)
                 }
-                MotionEvent.ACTION_UP -> prefs.edit().putInt("w", sv.layoutParams.width).apply()
+                MotionEvent.ACTION_UP -> prefs.edit().putInt("w", width).apply()
             }
             true
         }
 
-        wm.addView(col, p)
-        root = col; params = p
+        header = bar; content = frame; contentParams = cp
+        wm.addView(frame, cp)
+        wm.addView(bar, hp)
+        root = bar; root2 = frame; params = hp
     }
+
+    private var contentParams: WindowManager.LayoutParams? = null
+
+    private fun relayout(hp: WindowManager.LayoutParams, cp: WindowManager.LayoutParams) {
+        try {
+            header?.let { wm.updateViewLayout(it, hp) }
+            content?.let { wm.updateViewLayout(it, cp) }
+        } catch (_: Throwable) {}
+    }
+
+    private var header: View? = null
+    private var content: View? = null
+    private var root2: View? = null
+    private var startX = 0
+    private var startY = 0
 
     private fun showBubble() {
         val v = TextView(ctx).apply {

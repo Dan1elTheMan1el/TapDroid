@@ -44,6 +44,8 @@ object VirtualScreen {
     val mode = MutableStateFlow(Mode.WINDOW)
     /** True while a gesture for a macro step is being recorded from the window. */
     val recording = MutableStateFlow(false)
+    /** Ghost mode: the window turns see-through and lets taps fall through to what's underneath. */
+    val ghost = MutableStateFlow(false)
 
     private var reader: ImageReader? = null
     private var thread: HandlerThread? = null
