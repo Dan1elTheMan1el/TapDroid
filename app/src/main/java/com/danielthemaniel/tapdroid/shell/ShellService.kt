@@ -27,6 +27,7 @@ class ShellService : IShellService.Stub() {
 
     override fun destroy() {
         stopStreams()
+        releaseVirtualDisplay()
         exitProcess(0)
     }
 
@@ -79,6 +80,19 @@ class ShellService : IShellService.Stub() {
     override fun injectTouch(
         action: Int, downTime: Long, eventTime: Long,
         ids: IntArray, xs: FloatArray, ys: FloatArray
+    ): Boolean = injectTouchOn(0, action, downTime, eventTime, ids, xs, ys)
+
+    private val setDisplayId: Method? by lazy {
+        try { InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType) } catch (_: Throwable) { null }
+    }
+
+    private fun onDisplay(ev: InputEvent, displayId: Int) {
+        if (displayId != 0) setDisplayId?.invoke(ev, displayId)
+    }
+
+    override fun injectTouchOn(
+        displayId: Int, action: Int, downTime: Long, eventTime: Long,
+        ids: IntArray, xs: FloatArray, ys: FloatArray
     ): Boolean {
         val n = ids.size
         val props = Array(n) {
@@ -95,20 +109,39 @@ class ShellService : IShellService.Stub() {
             downTime, eventTime, action, n, props, coords,
             0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0
         )
-        return try { inject(ev) } catch (t: Throwable) { false } finally { ev.recycle() }
+        return try { onDisplay(ev, displayId); inject(ev) } catch (t: Throwable) { false } finally { ev.recycle() }
     }
 
     override fun injectKey(keyCode: Int): Boolean = injectKeyMeta(keyCode, 0)
 
-    override fun injectKeyMeta(keyCode: Int, metaState: Int): Boolean {
+    override fun injectKeyMeta(keyCode: Int, metaState: Int): Boolean = injectKeyOn(0, keyCode, metaState)
+
+    override fun injectKeyOn(displayId: Int, keyCode: Int, metaState: Int): Boolean {
         return try {
             val now = SystemClock.uptimeMillis()
             val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, metaState,
                 KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
             val up = KeyEvent(now, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, keyCode, 0, metaState,
                 KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
+            onDisplay(down, displayId); onDisplay(up, displayId)
             inject(down) && inject(up)
         } catch (t: Throwable) { false }
+    }
+
+    /* ---------------- virtual display ---------------- */
+
+    private var virtualDisplay: android.hardware.display.VirtualDisplay? = null
+
+    override fun createVirtualDisplay(name: String, width: Int, height: Int, dpi: Int, surface: android.view.Surface): Int {
+        releaseVirtualDisplay()
+        val vd = VirtualDisplays.create(name, width, height, dpi, surface)
+        virtualDisplay = vd
+        return vd.display.displayId
+    }
+
+    override fun releaseVirtualDisplay() {
+        virtualDisplay?.let { try { it.release() } catch (_: Throwable) {} }
+        virtualDisplay = null
     }
 
     override fun streamInput(devicePath: String): ParcelFileDescriptor {

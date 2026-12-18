@@ -2,6 +2,14 @@
 
 Versions up to 0.5.1 were released as **Tapline** (package `com.tapline`).
 
+## [0.7.0]
+- Virtual display: run an app on a hidden second screen (created through Shizuku) while you keep using the phone
+- Floating window with live picture; touch it to use the app; Back, minimize to a bubble, hide, resize, stop
+- Macros get a "Runs on" setting: Main screen or Virtual display. On the virtual display, taps, gestures, keys,
+  paste/type, image/text checks, Read text, Capture tap and Launch app all target it
+- Pick on screen and gesture recording use the virtual display's picture and window for those macros
+- Switch to let every app open on a secondary display (force resizable activities)
+
 ## [0.6.1]
 - Export macros (all, a selection, or one from its menu) to a .zip with their captured images and, optionally, global variables
 - Import macros from TapDroid or Tapline (0.5.2+) exports; nothing existing is overwritten

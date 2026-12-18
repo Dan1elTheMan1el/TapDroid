@@ -84,9 +84,10 @@ class CaptureActivity : ComponentActivity() {
         }
         CaptureBus.cancelNotification(this)
         lifecycleScope.launch {
-            delay(Settings.value.captureDelayMs.toLong())
+            if (!req.virtual) delay(Settings.value.captureDelayMs.toLong())
             val bmp = try {
-                ScreenGrabber.capture()
+                if (req.virtual) withContext(Dispatchers.Default) { com.danielthemaniel.tapdroid.vdisplay.VirtualScreen.capture() }
+                else ScreenGrabber.capture()
             } catch (t: Throwable) {
                 Toast.makeText(this@CaptureActivity, "Capture failed: ${t.message}", Toast.LENGTH_LONG).show()
                 CaptureBus.deliver(CaptureBus.Result.Cancelled)

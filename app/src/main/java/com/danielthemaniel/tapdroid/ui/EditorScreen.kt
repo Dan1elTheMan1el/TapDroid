@@ -31,6 +31,8 @@ import com.danielthemaniel.tapdroid.capture.CaptureBus
 import com.danielthemaniel.tapdroid.engine.Detector
 import com.danielthemaniel.tapdroid.model.*
 import com.danielthemaniel.tapdroid.model.Target
+import com.danielthemaniel.tapdroid.vdisplay.VirtualScreen
+import android.content.Intent
 import com.danielthemaniel.tapdroid.expr.*
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Close
@@ -142,6 +144,21 @@ fun startPick(ctx: Context, req: CaptureBus.Request): Boolean {
     if (Shell.state.value != Shell.State.READY) {
         Toast.makeText(ctx, "Connect Shizuku first", Toast.LENGTH_LONG).show()
         return false
+    }
+    if (MacroStore.get(req.macroId)?.runOn == RunOn.VIRTUAL) {
+        if (!VirtualScreen.isRunning) {
+            Toast.makeText(ctx, "This macro runs on the virtual display. Start it first from the home screen.", Toast.LENGTH_LONG).show()
+            return false
+        }
+        CaptureBus.pending.value = req.copy(virtual = true)
+        if (req.kind == CaptureBus.Kind.GESTURE) {
+            OverlayService.recordVirtual(ctx)
+            Toast.makeText(ctx, "Do the gesture in the virtual display window, then press Done", Toast.LENGTH_LONG).show()
+            (ctx as? Activity)?.moveTaskToBack(true)
+        } else {
+            ctx.startActivity(Intent(ctx, com.danielthemaniel.tapdroid.capture.CaptureActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        return true
     }
     if (req.kind == CaptureBus.Kind.GESTURE) {
         if (!OverlayService.canDraw(ctx)) {
@@ -315,6 +332,7 @@ fun EditorScreen(macroId: String) {
                 contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 48.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                item(key = "runOn") { RunOnRow(macro) }
                 items(rows, key = {
                     when (it) {
                         is ListRow.StepRow -> it.step.id

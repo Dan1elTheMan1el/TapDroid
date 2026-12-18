@@ -17,7 +17,12 @@ object CaptureBus {
     enum class Kind { POINT, AREA, GESTURE }
 
     /** field: which part of the step the result is for (e.g. "target", "from", "to", "origin", "cond", "area"). */
-    data class Request(val macroId: String, val stepId: String, val field: String, val kind: Kind, val saveImage: Boolean = false)
+    data class Request(
+        val macroId: String, val stepId: String, val field: String, val kind: Kind,
+        val saveImage: Boolean = false,
+        /** Pick from the virtual display instead of the main screen. */
+        val virtual: Boolean = false,
+    )
 
     sealed class Result {
         data class Point(val pt: Pt) : Result()

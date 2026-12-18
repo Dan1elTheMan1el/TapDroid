@@ -1,5 +1,7 @@
 package com.danielthemaniel.tapdroid.shell;
 
+import android.view.Surface;
+
 interface IShellService {
     void destroy() = 16777114;
 
@@ -23,4 +25,16 @@ interface IShellService {
 
     /** Key press with modifier meta state (e.g. Ctrl). */
     boolean injectKeyMeta(int keyCode, int metaState) = 7;
+
+    /** Touch event aimed at a specific display (0 = main screen). */
+    boolean injectTouchOn(int displayId, int action, long downTime, long eventTime, in int[] ids, in float[] xs, in float[] ys) = 8;
+
+    /** Key press aimed at a specific display. */
+    boolean injectKeyOn(int displayId, int keyCode, int metaState) = 9;
+
+    /** Creates the background virtual display rendering into [surface]; returns its display id. */
+    int createVirtualDisplay(String name, int width, int height, int dpi, in Surface surface) = 10;
+
+    /** Removes the virtual display (apps on it are closed). */
+    void releaseVirtualDisplay() = 11;
 }

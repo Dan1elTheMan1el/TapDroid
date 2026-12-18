@@ -102,6 +102,7 @@ fun HomeScreen() {
         ) {
             item { UpdateBanner() }
             item { StatusCard() }
+            item { VirtualDisplayCard() }
             if (macros.isEmpty()) item {
                 Text(
                     "No macros yet. Create one, add steps, then press play to get the floating button.",

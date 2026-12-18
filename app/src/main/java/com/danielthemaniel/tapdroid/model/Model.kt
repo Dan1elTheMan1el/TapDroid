@@ -21,7 +21,11 @@ data class Macro(
     val updated: Long = System.currentTimeMillis(),
     /** Local variables and their starting values (expression source). Reset at the start of every run. */
     val vars: List<VarDecl> = emptyList(),
+    /** Where taps, keys, screen checks and app launches go. */
+    val runOn: RunOn = RunOn.MAIN,
 )
+
+enum class RunOn(val label: String) { MAIN("Main screen"), VIRTUAL("Virtual display") }
 
 @Serializable
 data class VarDecl(val name: String, val init: String = "0")

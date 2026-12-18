@@ -31,6 +31,8 @@ import com.danielthemaniel.tapdroid.model.MacroStore
 import com.danielthemaniel.tapdroid.model.Settings
 import com.danielthemaniel.tapdroid.shell.Shell
 import com.danielthemaniel.tapdroid.ui.MainActivity
+import com.danielthemaniel.tapdroid.vdisplay.VirtualScreen
+import com.danielthemaniel.tapdroid.vdisplay.VirtualWindow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,6 +50,13 @@ class OverlayService : Service() {
         const val ACTION_RECORD = "record"
         const val ACTION_STOP_MACRO = "stop_macro"
         const val ACTION_CLOSE = "close"
+        const val ACTION_QUIT = "quit"
+        const val ACTION_VD_START = "vd_start"
+        const val ACTION_VD_STOP = "vd_stop"
+        const val ACTION_VD_SHOW = "vd_show"
+        const val ACTION_VD_RECORD = "vd_record"
+        const val EXTRA_PACKAGE = "pkg"
+        const val EXTRA_RESTART = "restart"
         const val EXTRA_MACRO = "macro"
         private const val NOTIF_ID = 77
 
@@ -60,6 +69,26 @@ class OverlayService : Service() {
 
         fun record(ctx: Context) {
             ctx.startForegroundService(Intent(ctx, OverlayService::class.java).setAction(ACTION_RECORD))
+        }
+
+        /** Starts the virtual display (if needed) and launches [packageName] on it. */
+        fun startVirtual(ctx: Context, packageName: String?, restart: Boolean) {
+            ctx.startForegroundService(
+                Intent(ctx, OverlayService::class.java).setAction(ACTION_VD_START)
+                    .putExtra(EXTRA_PACKAGE, packageName).putExtra(EXTRA_RESTART, restart)
+            )
+        }
+
+        fun startVirtualShow(ctx: Context) {
+            ctx.startForegroundService(Intent(ctx, OverlayService::class.java).setAction(ACTION_VD_SHOW))
+        }
+
+        fun stopVirtual(ctx: Context) {
+            ctx.startService(Intent(ctx, OverlayService::class.java).setAction(ACTION_VD_STOP))
+        }
+
+        fun recordVirtual(ctx: Context) {
+            ctx.startForegroundService(Intent(ctx, OverlayService::class.java).setAction(ACTION_VD_RECORD))
         }
 
         fun close(ctx: Context) {
@@ -102,7 +131,24 @@ class OverlayService : Service() {
         scope.launch {
             runner.status.collect { onStatus(it) }
         }
+        runner.tapHookVirtual = { block -> VirtualScreen.awaitTap(block) }
+        vwindow = VirtualWindow(this, wm, scope) { scope.launch { VirtualScreen.stop(); refreshNotification(); stopIfIdle() } }
+        // The display lives in the Shizuku process; if that goes away, so does the display.
+        scope.launch {
+            Shell.state.collect { st ->
+                if (st != Shell.State.READY && st != Shell.State.CONNECTING && VirtualScreen.isRunning) {
+                    VirtualScreen.cleanup()
+                    Toast.makeText(this@OverlayService, "Virtual display closed: Shizuku disconnected", Toast.LENGTH_LONG).show()
+                    refreshNotification(); stopIfIdle()
+                }
+            }
+        }
+        scope.launch {
+            VirtualScreen.info.collect { refreshNotification() }
+        }
     }
+
+    private lateinit var vwindow: VirtualWindow
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!canDraw(this)) {
@@ -120,13 +166,40 @@ class OverlayService : Service() {
             }
             ACTION_RECORD -> showRecorder()
             ACTION_STOP_MACRO -> runner.stop()
-            ACTION_CLOSE -> stopSelf()
+            ACTION_CLOSE -> { closeButton(); stopIfIdle() }
+            ACTION_QUIT -> stopSelf()
+            ACTION_VD_START -> {
+                val pkg = intent.getStringExtra(EXTRA_PACKAGE)
+                val restart = intent.getBooleanExtra(EXTRA_RESTART, false)
+                vwindow.attach()
+                scope.launch {
+                    try {
+                        VirtualScreen.start(applicationContext, pkg, restart)
+                        VirtualScreen.mode.value = VirtualScreen.Mode.WINDOW
+                    } catch (e: Exception) {
+                        Toast.makeText(this@OverlayService, e.message ?: "Couldn't start the virtual display", Toast.LENGTH_LONG).show()
+                    }
+                    refreshNotification(); stopIfIdle()
+                }
+            }
+            ACTION_VD_STOP -> scope.launch { VirtualScreen.stop(); refreshNotification(); stopIfIdle() }
+            ACTION_VD_SHOW -> { vwindow.attach(); VirtualScreen.mode.value = VirtualScreen.Mode.WINDOW }
+            ACTION_VD_RECORD -> {
+                vwindow.attach()
+                if (VirtualScreen.isRunning) VirtualScreen.startRecording()
+                else { CaptureBus.deliver(CaptureBus.Result.Cancelled); stopIfIdle() }
+            }
         }
         refreshNotification()
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        if (::vwindow.isInitialized) vwindow.detach()
+        if (VirtualScreen.isRunning) {
+            try { Shell.service?.releaseVirtualDisplay() } catch (_: Throwable) {}
+            VirtualScreen.cleanup()
+        }
         runner.stop()
         removeButton()
         removeRecorder(deliverCancel = true)
@@ -140,16 +213,23 @@ class OverlayService : Service() {
     private fun buildNotification(): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, OverlayService::class.java).setAction(ACTION_STOP_MACRO), PendingIntent.FLAG_IMMUTABLE)
-        val close = PendingIntent.getService(this, 2, Intent(this, OverlayService::class.java).setAction(ACTION_CLOSE), PendingIntent.FLAG_IMMUTABLE)
+        val close = PendingIntent.getService(this, 2, Intent(this, OverlayService::class.java).setAction(ACTION_QUIT), PendingIntent.FLAG_IMMUTABLE)
+        val showVd = PendingIntent.getService(this, 3, Intent(this, OverlayService::class.java).setAction(ACTION_VD_SHOW), PendingIntent.FLAG_IMMUTABLE)
         val name = macroId?.let { MacroStore.get(it)?.name }
+        val vd = VirtualScreen.info.value
+        val text = listOfNotNull(
+            if (buttonRoot != null) "Floating button is active" else null,
+            vd?.let { "Virtual display: ${it.appLabel ?: "running"}" },
+        ).joinToString(" | ").ifEmpty { "Running" }
         return NotificationCompat.Builder(this, TapDroidApp.CH_OVERLAY)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(if (name != null) "TapDroid: $name" else "TapDroid")
-            .setContentText("Floating button is active")
+            .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
-            .addAction(0, "Stop macro", stop)
-            .addAction(0, "Close", close)
+            .apply { if (buttonRoot != null) addAction(0, "Stop macro", stop) }
+            .apply { if (vd != null) addAction(0, "Show screen", showVd) }
+            .addAction(0, "Close all", close)
             .build()
     }
 
@@ -290,7 +370,7 @@ class OverlayService : Service() {
             ButtonAction.STOP -> runner.stop()
             ButtonAction.RESTART -> startMacro()
             ButtonAction.OPEN_APP -> startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            ButtonAction.CLOSE -> stopSelf()
+            ButtonAction.CLOSE -> { closeButton(); stopIfIdle() }
         }
     }
 
@@ -389,7 +469,15 @@ class OverlayService : Service() {
         recRoot = null; recButton = null; recLabel = null
     }
 
+    private fun closeButton() {
+        runner.stop()
+        removeButton()
+        macroId = null
+        activeMacro.value = null
+        refreshNotification()
+    }
+
     private fun stopIfIdle() {
-        if (buttonRoot == null && recRoot == null) stopSelf()
+        if (buttonRoot == null && recRoot == null && !VirtualScreen.isRunning) stopSelf()
     }
 }

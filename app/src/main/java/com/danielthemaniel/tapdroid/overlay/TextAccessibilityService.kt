@@ -15,7 +15,12 @@ class TextAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() {}
 
-    private fun focusedField(): AccessibilityNodeInfo? {
+    private fun focusedField(displayId: Int): AccessibilityNodeInfo? {
+        if (displayId != 0) {
+            val ws = windowsOnAllDisplays.get(displayId) ?: return null
+            for (w in ws) w.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { if (it.isEditable) return it }
+            return null
+        }
         findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { if (it.isEditable) return it }
         // Fallback: search interactive windows for a focused editable node.
         for (w in windows) {
@@ -26,8 +31,8 @@ class TextAccessibilityService : AccessibilityService() {
     }
 
     /** Returns null on success, or a reason it failed. */
-    fun setText(text: String, append: Boolean): String? {
-        val node = focusedField() ?: return "No text field has focus. Tap the field first."
+    fun setText(text: String, append: Boolean, displayId: Int = 0): String? {
+        val node = focusedField(displayId) ?: return "No text field has focus. Tap the field first."
         val current = if (node.isShowingHintText) "" else node.text?.toString().orEmpty()
         val value = if (append) current + text else text
         val args = Bundle().apply {

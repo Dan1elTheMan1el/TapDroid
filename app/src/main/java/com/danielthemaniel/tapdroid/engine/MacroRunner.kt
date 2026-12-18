@@ -71,6 +71,12 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
 
     /** Waits for the user's next tap (provided by the overlay service). */
     var tapHook: (suspend (block: Boolean) -> Pt)? = null
+    /** Same, for taps in the virtual display window. */
+    var tapHookVirtual: (suspend (block: Boolean) -> Pt)? = null
+
+    /** 0 = main screen; otherwise the virtual display this run targets. */
+    @Volatile private var displayId = 0
+    private val onVirtual get() = displayId != 0
 
     /** Called around screenshots so the floating button can hide itself if configured. */
     var captureHook: (suspend (hidden: Boolean) -> Unit)? = null
@@ -98,7 +104,12 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                 }
                 publish(force = true)
                 val svc = Shell.require()
-                val touch = TouchInjector(svc)
+                displayId = 0
+                if (macro.runOn == com.danielthemaniel.tapdroid.model.RunOn.VIRTUAL) {
+                    displayId = com.danielthemaniel.tapdroid.vdisplay.VirtualScreen.displayId
+                        ?: throw StepError("This macro runs on the virtual display. Start it first (Home > Virtual display).")
+                }
+                val touch = TouchInjector(svc, displayId)
                 try {
                     runList(macro.steps, touch)
                 } catch (gs: GotoSignal) {
@@ -194,8 +205,10 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
         val resolved = if (c is Condition.Text) c.copy(pattern = text(c.pattern)) else c
         val hook = captureHook
         val shot = try {
-            if (Settings.value.hideDuringCapture) hook?.invoke(true)
-            ScreenGrabber.capture()
+            if (onVirtual) grabVirtual() else {
+                if (Settings.value.hideDuringCapture) hook?.invoke(true)
+                ScreenGrabber.capture()
+            }
         } finally {
             if (Settings.value.hideDuringCapture) hook?.invoke(false)
         }
@@ -324,7 +337,7 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
             }
             is Step.ReadText -> readText(step)
             is Step.CaptureTap -> {
-                val hook = tapHook ?: throw StepError("Capture tap needs the floating button service")
+                val hook = (if (onVirtual) tapHookVirtual else tapHook) ?: throw StepError("Capture tap needs the floating button service")
                 val t = long(step.timeoutMs)
                 setLabel("$num Waiting for your tap")
                 val p = if (t > 0) kotlinx.coroutines.withTimeoutOrNull(t) { hook(step.block) } else hook(step.block)
@@ -346,6 +359,11 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
             is Step.GoTo -> throw GotoSignal(text(step.label).trim())
             is Step.LaunchApp -> {
                 val pkg = text(step.packageName).trim()
+                if (onVirtual) {
+                    try { com.danielthemaniel.tapdroid.vdisplay.VirtualScreen.launch(ctx, pkg, false) }
+                    catch (e: IllegalStateException) { throw StepError(e.message ?: "Couldn't launch $pkg") }
+                    return
+                }
                 val intent = ctx.packageManager.getLaunchIntentForPackage(pkg)
                     ?: throw StopSignal("App $pkg not found")
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -355,7 +373,7 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                     Shell.require().exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
                 }
             }
-            is Step.Key -> Shell.require().injectKey(step.key.code)
+            is Step.Key -> Shell.require().injectKeyOn(displayId, step.key.code, 0)
             is Step.Notify -> {
                 val nm = ctx.getSystemService(NotificationManager::class.java)
                 val n = NotificationCompat.Builder(ctx, TapDroidApp.CH_MACRO)
@@ -375,8 +393,10 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
     private suspend fun readText(s: Step.ReadText) {
         val hook = captureHook
         val shot = try {
-            if (Settings.value.hideDuringCapture) hook?.invoke(true)
-            ScreenGrabber.capture()
+            if (onVirtual) grabVirtual() else {
+                if (Settings.value.hideDuringCapture) hook?.invoke(true)
+                ScreenGrabber.capture()
+            }
         } finally {
             if (Settings.value.hideDuringCapture) hook?.invoke(false)
         }
@@ -403,6 +423,12 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
         }
     }
 
+    /** Current frame of the virtual display (fails clearly if it was stopped mid-run). */
+    private fun grabVirtual(): android.graphics.Bitmap {
+        if (com.danielthemaniel.tapdroid.vdisplay.VirtualScreen.displayId != displayId) throw StepError("The virtual display was stopped")
+        return com.danielthemaniel.tapdroid.vdisplay.VirtualScreen.capture()
+    }
+
     private suspend fun setClipboard(t: String) = withContext(Dispatchers.Main) {
         val cm = ctx.getSystemService(ClipboardManager::class.java)
         cm.setPrimaryClip(ClipData.newPlainText("TapDroid", t))
@@ -411,8 +437,8 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
     private suspend fun pasteKey(ctrlV: Boolean) {
         val svc = Shell.require()
         delay(80)
-        if (ctrlV) svc.injectKeyMeta(KeyEvent.KEYCODE_V, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON)
-        else svc.injectKey(KeyEvent.KEYCODE_PASTE)
+        if (ctrlV) svc.injectKeyOn(displayId, KeyEvent.KEYCODE_V, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON)
+        else svc.injectKeyOn(displayId, KeyEvent.KEYCODE_PASTE, 0)
     }
 
     private suspend fun pasteText(s: Step.PasteText) {
@@ -422,7 +448,7 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
             PasteMode.SET_TEXT -> {
                 val a11y = com.danielthemaniel.tapdroid.overlay.TextAccessibilityService.instance
                     ?: throw StepError("Turn on \"TapDroid text fill\" in Accessibility settings for Set field text")
-                val err = withContext(Dispatchers.Main) { a11y.setText(t, s.append) }
+                val err = withContext(Dispatchers.Main) { a11y.setText(t, s.append, displayId) }
                 if (err != null) throw StepError(err)
             }
             PasteMode.PASTE -> { setClipboard(t); pasteKey(s.ctrlV) }
@@ -433,10 +459,10 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                 }
                 val svc = Shell.require()
                 t.split('\n').forEachIndexed { i, line ->
-                    if (i > 0) svc.injectKey(KeyEvent.KEYCODE_ENTER)
+                    if (i > 0) svc.injectKeyOn(displayId, KeyEvent.KEYCODE_ENTER, 0)
                     if (line.isNotEmpty()) {
                         val arg = line.replace(" ", "%s").replace("'", "'\\''")
-                        svc.exec("input text '$arg'")
+                        svc.exec(if (onVirtual) "input -d $displayId text '$arg'" else "input text '$arg'")
                     }
                 }
             }

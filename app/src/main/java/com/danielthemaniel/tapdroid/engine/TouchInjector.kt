@@ -8,12 +8,13 @@ import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.roundToLong
 
-class TouchInjector(private val svc: IShellService) {
+class TouchInjector(private val svc: IShellService, private val displayId: Int = 0) {
 
     private fun now() = SystemClock.uptimeMillis()
 
     private fun send(action: Int, down: Long, ids: IntArray, xs: FloatArray, ys: FloatArray) {
-        svc.injectTouch(action, down, now(), ids, xs, ys)
+        if (displayId == 0) svc.injectTouch(action, down, now(), ids, xs, ys)
+        else svc.injectTouchOn(displayId, action, down, now(), ids, xs, ys)
     }
 
     suspend fun tap(x: Float, y: Float, holdMs: Long) {
