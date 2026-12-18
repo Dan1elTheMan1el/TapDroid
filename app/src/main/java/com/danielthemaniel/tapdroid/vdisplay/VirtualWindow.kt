@@ -29,7 +29,7 @@ class VirtualWindow(
     private val ctx: Context,
     private val wm: WindowManager,
     private val scope: CoroutineScope,
-    private val onStop: () -> Unit,
+    private val onOpenNormally: () -> Unit,
 ) {
     /** Play/pause state for the floating button's macro when it runs here; null hides the control. */
     data class RunUi(val running: Boolean, val paused: Boolean, val status: String)
@@ -145,9 +145,10 @@ class VirtualWindow(
             bar.addView(icon(HeaderIcon.Kind.DONE) { VirtualScreen.finishRecording() })
             statusText = null; playIcon = null
         } else {
-            bar.addView(icon(HeaderIcon.Kind.CLOSE) { onStop() })
+            // Like macOS: red closes the window (the app keeps running), yellow minimizes, green goes full screen.
+            bar.addView(icon(HeaderIcon.Kind.CLOSE) { VirtualScreen.mode.value = VirtualScreen.Mode.HIDDEN })
             bar.addView(icon(HeaderIcon.Kind.MINIMIZE) { VirtualScreen.mode.value = VirtualScreen.Mode.BUBBLE })
-            bar.addView(icon(HeaderIcon.Kind.HIDE) { VirtualScreen.mode.value = VirtualScreen.Mode.HIDDEN })
+            bar.addView(icon(HeaderIcon.Kind.EXPAND) { onOpenNormally() })
             bar.addView(status, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             statusText = status
             bar.addView(icon(HeaderIcon.Kind.BACK) { VirtualScreen.pressKey(KeyEvent.KEYCODE_BACK) })

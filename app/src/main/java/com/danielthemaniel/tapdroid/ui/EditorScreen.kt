@@ -145,11 +145,8 @@ fun startPick(ctx: Context, req: CaptureBus.Request): Boolean {
         Toast.makeText(ctx, "Connect Shizuku first", Toast.LENGTH_LONG).show()
         return false
     }
-    if (MacroStore.get(req.macroId)?.runOn == RunOn.VIRTUAL) {
-        if (!VirtualScreen.isRunning) {
-            Toast.makeText(ctx, "This macro runs on the virtual display. Start it first from the home screen.", Toast.LENGTH_LONG).show()
-            return false
-        }
+    // With the virtual display window floating, picking and recording happen there.
+    if (VirtualScreen.isFloating) {
         CaptureBus.pending.value = req.copy(virtual = true)
         if (req.kind == CaptureBus.Kind.GESTURE) {
             OverlayService.recordVirtual(ctx)
@@ -332,7 +329,6 @@ fun EditorScreen(macroId: String) {
                 contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 48.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                item(key = "runOn") { RunOnRow(macro) }
                 items(rows, key = {
                     when (it) {
                         is ListRow.StepRow -> it.step.id

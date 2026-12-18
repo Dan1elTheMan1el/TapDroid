@@ -21,7 +21,6 @@ object VirtualDisplays {
     private const val FLAG_PUBLIC = 1 shl 0
     private const val FLAG_OWN_CONTENT_ONLY = 1 shl 3
     private const val FLAG_SUPPORTS_TOUCH = 1 shl 6
-    private const val FLAG_DESTROY_CONTENT_ON_REMOVAL = 1 shl 8
     private const val FLAG_TRUSTED = 1 shl 10
     private const val FLAG_OWN_DISPLAY_GROUP = 1 shl 11
     private const val FLAG_ALWAYS_UNLOCKED = 1 shl 12
@@ -52,7 +51,8 @@ object VirtualDisplays {
     }
 
     fun create(name: String, width: Int, height: Int, dpi: Int, surface: Surface): VirtualDisplay {
-        var flags = FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH or FLAG_DESTROY_CONTENT_ON_REMOVAL
+        // No DESTROY_CONTENT_ON_REMOVAL: when the display goes away, its app moves to the main screen.
+        var flags = FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH
         if (Build.VERSION.SDK_INT >= 33) {
             flags = flags or FLAG_TRUSTED or FLAG_OWN_DISPLAY_GROUP or FLAG_ALWAYS_UNLOCKED or FLAG_TOUCH_FEEDBACK_DISABLED
         }
@@ -66,7 +66,7 @@ object VirtualDisplays {
         } catch (e: SecurityException) {
             // Older builds without the trusted-display permission path: retry with basic flags.
             dm.createVirtualDisplay(name, width, height, dpi, surface,
-                FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH or FLAG_DESTROY_CONTENT_ON_REMOVAL)
+                FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH)
         } ?: throw IllegalStateException("The system refused to create the virtual display")
     }
 }

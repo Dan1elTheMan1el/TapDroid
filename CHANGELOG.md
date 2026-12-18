@@ -2,6 +2,16 @@
 
 Versions up to 0.5.1 were released as **Tapline** (package `com.tapline`).
 
+## [0.7.2]
+- Fix: waits and hold times were skipped on the virtual display while its window was showing. Preview drawing no longer
+  blocks the display's frames, and presses there wait until the app has handled them
+- No more per-macro "Runs on" setting: a macro started while the virtual display window is floating runs in it,
+  otherwise on the main screen (picking points and recording follow the same rule)
+- Window header follows macOS: red hides the window (app keeps running), yellow minimizes to the bubble,
+  green opens the app normally on the main screen
+- Stopping the virtual display moves its app to the main screen instead of closing it
+- App picker shows app icons; "Restart the app" is off by default
+
 ## [0.7.1]
 - Virtual display window: macOS-style header with red (stop), yellow (minimize) and green (hide) lights, Back icon; no app name
 - Drag anywhere on the header, buttons included, to move the window

@@ -59,8 +59,9 @@ class ShellService : IShellService.Stub() {
         return pipe[0]
     }
 
+    /** 0 = async, 2 = wait until the target app has finished handling the event. */
     @Synchronized
-    private fun inject(ev: InputEvent): Boolean {
+    private fun inject(ev: InputEvent, mode: Int = 0): Boolean {
         if (injectMethod == null) {
             val inst: Any = try {
                 Class.forName("android.hardware.input.InputManagerGlobal")
@@ -74,7 +75,7 @@ class ShellService : IShellService.Stub() {
             injectTarget = inst
         }
         // 0 = INJECT_INPUT_EVENT_MODE_ASYNC
-        return injectMethod!!.invoke(injectTarget, ev, 0) as Boolean
+        return injectMethod!!.invoke(injectTarget, ev, mode) as Boolean
     }
 
     override fun injectTouch(
@@ -109,7 +110,10 @@ class ShellService : IShellService.Stub() {
             downTime, eventTime, action, n, props, coords,
             0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0
         )
-        return try { onDisplay(ev, displayId); inject(ev) } catch (t: Throwable) { false } finally { ev.recycle() }
+        // On the virtual display, wait for downs/ups to be handled so a busy app can't receive a backlog
+        // of taps at once (which made waits look skipped). Moves stay async so gestures keep their pace.
+        val mode = if (displayId != 0 && (action and MotionEvent.ACTION_MASK) != MotionEvent.ACTION_MOVE) 2 else 0
+        return try { onDisplay(ev, displayId); inject(ev, mode) } catch (t: Throwable) { false } finally { ev.recycle() }
     }
 
     override fun injectKey(keyCode: Int): Boolean = injectKeyMeta(keyCode, 0)
@@ -124,7 +128,8 @@ class ShellService : IShellService.Stub() {
             val up = KeyEvent(now, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, keyCode, 0, metaState,
                 KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
             onDisplay(down, displayId); onDisplay(up, displayId)
-            inject(down) && inject(up)
+            val mode = if (displayId != 0) 2 else 0
+            inject(down, mode) && inject(up, mode)
         } catch (t: Throwable) { false }
     }
 

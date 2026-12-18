@@ -104,11 +104,9 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                 }
                 publish(force = true)
                 val svc = Shell.require()
-                displayId = 0
-                if (macro.runOn == com.danielthemaniel.tapdroid.model.RunOn.VIRTUAL) {
-                    displayId = com.danielthemaniel.tapdroid.vdisplay.VirtualScreen.displayId
-                        ?: throw StepError("This macro runs on the virtual display. Start it first (Home > Virtual display).")
-                }
+                // A floating virtual display window takes the run; otherwise the main screen does.
+                displayId = if (com.danielthemaniel.tapdroid.vdisplay.VirtualScreen.isFloating)
+                    com.danielthemaniel.tapdroid.vdisplay.VirtualScreen.displayId ?: 0 else 0
                 val touch = TouchInjector(svc, displayId)
                 try {
                     runList(macro.steps, touch)

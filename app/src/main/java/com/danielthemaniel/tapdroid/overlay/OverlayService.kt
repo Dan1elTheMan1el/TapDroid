@@ -32,7 +32,6 @@ import com.danielthemaniel.tapdroid.model.Settings
 import com.danielthemaniel.tapdroid.shell.Shell
 import com.danielthemaniel.tapdroid.ui.MainActivity
 import com.danielthemaniel.tapdroid.vdisplay.VirtualScreen
-import com.danielthemaniel.tapdroid.model.RunOn
 import kotlinx.coroutines.flow.combine
 import com.danielthemaniel.tapdroid.vdisplay.VirtualWindow
 import kotlinx.coroutines.CoroutineScope
@@ -134,7 +133,15 @@ class OverlayService : Service() {
             runner.status.collect { onStatus(it) }
         }
         runner.tapHookVirtual = { block -> VirtualScreen.awaitTap(block) }
-        vwindow = VirtualWindow(this, wm, scope) { scope.launch { VirtualScreen.stop(); refreshNotification(); stopIfIdle() } }
+        vwindow = VirtualWindow(this, wm, scope) {
+            scope.launch {
+                runner.stop()
+                try { VirtualScreen.openNormally(applicationContext) } catch (e: Exception) {
+                    Toast.makeText(this@OverlayService, "Couldn't open the app: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+                refreshNotification(); stopIfIdle()
+            }
+        }
         vwindow.onPlayPause = { perform(ButtonAction.PLAY_PAUSE) }
         vwindow.onStopMacro = { runner.stop() }
         // Move play/pause into the window header while it shows and the macro runs there.
@@ -394,16 +401,15 @@ class OverlayService : Service() {
     private var runStatus = VirtualWindow.RunUi(running = false, paused = false, status = "")
     private var statusClearJob: Job? = null
 
-    private fun macroOnVirtual() =
-        buttonRoot != null && macroId?.let { MacroStore.get(it) }?.runOn == RunOn.VIRTUAL && VirtualScreen.isRunning
+    /** The button's macro would run in the virtual window (it's floating). */
+    private fun macroOnVirtual() = buttonRoot != null && VirtualScreen.isFloating
 
     /** Shows play/pause in the virtual window header (and hides the floating button) when they'd duplicate. */
     private fun refreshHeader() {
         if (!::vwindow.isInitialized) return
         val onVd = macroOnVirtual()
         vwindow.runUi.value = if (onVd) runStatus else null
-        val inWindow = onVd && VirtualScreen.mode.value == VirtualScreen.Mode.WINDOW
-        buttonRoot?.visibility = if (inWindow) View.GONE else View.VISIBLE
+        buttonRoot?.visibility = if (onVd) View.GONE else View.VISIBLE
     }
 
     private fun onStatus(s: MacroRunner.Status) {

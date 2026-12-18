@@ -14,33 +14,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import com.danielthemaniel.tapdroid.model.Macro
-import com.danielthemaniel.tapdroid.model.MacroStore
-import com.danielthemaniel.tapdroid.model.RunOn
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import com.danielthemaniel.tapdroid.overlay.OverlayService
 import com.danielthemaniel.tapdroid.shell.Shell
 import com.danielthemaniel.tapdroid.vdisplay.VirtualScreen
 import kotlinx.coroutines.launch
-
-/** Editor row: where this macro's taps and screen checks go. */
-@Composable
-fun RunOnRow(macro: Macro) {
-    val vd by VirtualScreen.info.collectAsState()
-    Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Runs on", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 12.dp))
-            ChipRow(RunOn.entries, macro.runOn, { it.label }) { MacroStore.save(macro.copy(runOn = it)) }
-        }
-        if (macro.runOn == RunOn.VIRTUAL) {
-            Text(
-                if (vd == null) "Start the virtual display from the home screen before running or picking points."
-                else "Taps, gestures, keys, screen checks and Launch app go to the virtual display (${vd?.appLabel ?: "no app yet"}). Pick on screen uses its picture.",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (vd == null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
 
 /** Home screen card to start, show, hide and stop the virtual display. */
 @Composable
@@ -65,7 +45,7 @@ fun VirtualDisplayCard() {
             val info = vd
             if (info == null) {
                 Text(
-                    "Run an app on a hidden second screen. Macros set to \"Virtual display\" tap it there while you keep using your phone.",
+                    "Run an app on a hidden second screen. While its window is floating, macros you start run in it, so you can keep using your phone.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Button(onClick = {
@@ -128,7 +108,7 @@ private fun AppPickDialog(lastPackage: String?, onDismiss: () -> Unit, onPick: (
             .sortedWith(compareBy<LaunchApp> { it.pkg != lastPackage }.thenBy { it.label.lowercase() })
     }
     var q by remember { mutableStateOf("") }
-    var restart by remember { mutableStateOf(true) }
+    var restart by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxHeight(0.85f)) {
             Column(Modifier.padding(16.dp)) {
@@ -137,10 +117,20 @@ private fun AppPickDialog(lastPackage: String?, onDismiss: () -> Unit, onPick: (
                 TextField1("Search", q) { q = it }
                 SwitchRow("Restart the app", restart, sub = "Closes it on the main screen first so it opens fresh in the virtual display") { restart = it }
                 LazyColumn(Modifier.weight(1f)) {
-                    items(apps.filter { q.isBlank() || it.label.contains(q, true) || it.pkg.contains(q, true) }) { a ->
-                        Column(Modifier.fillMaxWidth().clickable { onPick(a.pkg, restart) }.padding(vertical = 10.dp)) {
-                            Text(a.label + if (a.pkg == lastPackage) "  (last used)" else "", fontWeight = FontWeight.SemiBold)
-                            Text(a.pkg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    items(apps.filter { q.isBlank() || it.label.contains(q, true) || it.pkg.contains(q, true) }, key = { it.pkg }) { a ->
+                        val icon = remember(a.pkg) {
+                            runCatching { ctx.packageManager.getApplicationIcon(a.pkg).toBitmap(96, 96).asImageBitmap() }.getOrNull()
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onPick(a.pkg, restart) }.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (icon != null) Image(icon, null, Modifier.size(36.dp)) else Spacer(Modifier.size(36.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(a.label + if (a.pkg == lastPackage) "  (last used)" else "", fontWeight = FontWeight.SemiBold)
+                                Text(a.pkg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }

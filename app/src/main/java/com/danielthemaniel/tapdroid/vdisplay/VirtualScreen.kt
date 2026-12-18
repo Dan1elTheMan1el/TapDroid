@@ -50,11 +50,18 @@ object VirtualScreen {
     private var handler: Handler? = null
     private val lock = Any()
     private var latest: Image? = null
+    /** Images still referenced (latest and/or being drawn); closed when their count reaches 0. */
+    private val refs = java.util.IdentityHashMap<Image, Int>()
+    private var drawThread: HandlerThread? = null
+    private var drawHandler: Handler? = null
+    private val drawQueued = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var preview: SurfaceHolder? = null
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val inputExec = Executors.newSingleThreadExecutor()
 
     val isRunning get() = _info.value != null
+    /** The window is showing (not minimized or hidden): macros started now run in it. */
+    val isFloating get() = isRunning && mode.value == Mode.WINDOW
     val displayId get() = _info.value?.displayId
 
     suspend fun start(ctx: Context, packageName: String?, restart: Boolean) {
@@ -71,7 +78,7 @@ object VirtualScreen {
         val t = HandlerThread("virtual-screen").apply { start() }
         val hd = Handler(t.looper)
         val r = ImageReader.newInstance(
-            w, h, PixelFormat.RGBA_8888, 3,
+            w, h, PixelFormat.RGBA_8888, 4,
             HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_CPU_READ_OFTEN,
         )
         r.setOnImageAvailableListener({ onFrame(it) }, hd)
@@ -82,6 +89,8 @@ object VirtualScreen {
             throw IllegalStateException("Couldn't create the virtual display: ${e.message}")
         }
         reader = r; thread = t; handler = hd
+        val dt = HandlerThread("virtual-preview").apply { start() }
+        drawThread = dt; drawHandler = Handler(dt.looper)
         _info.value = Info(id, w, h, dpi, null, null)
         mode.value = Mode.WINDOW
         if (packageName != null) launch(ctx, packageName, restart)
@@ -108,6 +117,24 @@ object VirtualScreen {
         _info.value = i.copy(packageName = packageName, appLabel = label)
     }
 
+    /**
+     * Ends the virtual display and brings its app to the main screen as a normal app. Removing the display
+     * moves its tasks to the main screen; the launch afterwards brings the app to the front.
+     */
+    suspend fun openNormally(ctx: Context) {
+        val pkg = _info.value?.packageName
+        stop()
+        if (pkg == null) return
+        val comp = ctx.packageManager.getLaunchIntentForPackage(pkg)?.component ?: return
+        withContext(Dispatchers.IO) {
+            kotlinx.coroutines.delay(250)
+            Shell.require().exec(
+                "am start --display 0 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER " +
+                    "-f 0x10200000 -n ${comp.flattenToShortString()}"
+            )
+        }
+    }
+
     suspend fun stop() {
         if (!isRunning) return
         try { withContext(Dispatchers.IO) { Shell.service?.releaseVirtualDisplay() } } catch (_: Exception) {}
@@ -117,9 +144,14 @@ object VirtualScreen {
     /** Local cleanup, also used when the shell service dies (which removes the display). */
     fun cleanup() {
         preview = null
-        synchronized(lock) { latest?.close(); latest = null }
+        synchronized(lock) {
+            latest = null
+            refs.keys.toList().forEach { runCatching { it.close() } }
+            refs.clear()
+        }
         reader?.close(); reader = null
         thread?.quitSafely(); thread = null; handler = null
+        drawThread?.quitSafely(); drawThread = null; drawHandler = null
         _info.value = null
         recording.value = false
         tapWaiter?.cancel(); tapWaiter = null
@@ -127,10 +159,35 @@ object VirtualScreen {
 
     /* ---------------- frames ---------------- */
 
+    private fun retain(img: Image) { refs[img] = (refs[img] ?: 0) + 1 }
+
+    private fun release(img: Image) {
+        val n = (refs[img] ?: 1) - 1
+        if (n <= 0) { refs.remove(img); runCatching { img.close() } } else refs[img] = n
+    }
+
+    /**
+     * Frame arrival must stay fast: a slow consumer backs up the display, stalls the app's rendering and
+     * delays its input. So this thread only swaps buffers; drawing happens elsewhere and skips frames.
+     */
     private fun onFrame(r: ImageReader) {
         val img = try { r.acquireLatestImage() } catch (_: Exception) { null } ?: return
-        synchronized(lock) { latest?.close(); latest = img }
-        draw(img)
+        synchronized(lock) {
+            val old = latest
+            latest = img
+            retain(img)
+            if (old != null) release(old)
+        }
+        if (preview != null) requestDraw()
+    }
+
+    private fun requestDraw() {
+        val dh = drawHandler ?: return
+        if (drawQueued.compareAndSet(false, true)) dh.post {
+            drawQueued.set(false)
+            val img = synchronized(lock) { latest?.also { retain(it) } } ?: return@post
+            try { draw(img) } finally { synchronized(lock) { release(img) } }
+        }
     }
 
     private fun draw(img: Image) {
@@ -153,7 +210,7 @@ object VirtualScreen {
     /** The window's SurfaceView surface (null when not shown). */
     fun setPreview(holder: SurfaceHolder?) {
         preview = holder
-        if (holder != null) handler?.post { synchronized(lock) { latest }?.let { if (preview === holder) draw(it) } }
+        if (holder != null) requestDraw()
     }
 
     /** Current frame of the virtual display as a software bitmap. */

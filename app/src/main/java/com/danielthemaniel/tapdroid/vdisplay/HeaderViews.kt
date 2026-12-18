@@ -15,7 +15,7 @@ import kotlin.math.min
 
 /** Small drawn icons for the window header (traffic lights and plain glyphs). No emoji or fonts. */
 class HeaderIcon(ctx: Context, kind: Kind) : View(ctx) {
-    enum class Kind { CLOSE, MINIMIZE, HIDE, BACK, PLAY, PAUSE, DONE }
+    enum class Kind { CLOSE, MINIMIZE, EXPAND, BACK, PLAY, PAUSE, DONE }
 
     var kind: Kind = kind
         set(v) { field = v; contentDescription = v.name.lowercase(); invalidate() }
@@ -33,7 +33,7 @@ class HeaderIcon(ctx: Context, kind: Kind) : View(ctx) {
         val cy = height / 2f
         val s = min(width, height).toFloat()
         when (kind) {
-            Kind.CLOSE, Kind.MINIMIZE, Kind.HIDE, Kind.DONE -> {
+            Kind.CLOSE, Kind.MINIMIZE, Kind.EXPAND, Kind.DONE -> {
                 // macOS-style dot: 13/28 of the touch target, darker glyph inside
                 val r = s * 0.24f
                 fill.color = when (kind) {
@@ -51,12 +51,12 @@ class HeaderIcon(ctx: Context, kind: Kind) : View(ctx) {
                         c.drawLine(cx - g, cy + g, cx + g, cy - g, stroke)
                     }
                     Kind.MINIMIZE -> c.drawLine(cx - g, cy, cx + g, cy, stroke)
-                    Kind.HIDE -> {
-                        // two small triangles pointing in = shrink away
+                    Kind.EXPAND -> {
+                        // macOS full-screen glyph: two triangles in opposite corners pointing out
                         fill.color = Color.argb(150, 0, 50, 0)
                         path.reset()
-                        path.moveTo(cx - g, cy - g * 0.15f); path.lineTo(cx - g * 0.15f, cy - g * 0.15f); path.lineTo(cx - g * 0.15f, cy - g); path.close()
-                        path.moveTo(cx + g, cy + g * 0.15f); path.lineTo(cx + g * 0.15f, cy + g * 0.15f); path.lineTo(cx + g * 0.15f, cy + g); path.close()
+                        path.moveTo(cx - g, cy - g); path.lineTo(cx + g * 0.35f, cy - g); path.lineTo(cx - g, cy + g * 0.35f); path.close()
+                        path.moveTo(cx + g, cy + g); path.lineTo(cx - g * 0.35f, cy + g); path.lineTo(cx + g, cy - g * 0.35f); path.close()
                         c.drawPath(path, fill)
                     }
                     else -> {
