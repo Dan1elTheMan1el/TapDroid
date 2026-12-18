@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
@@ -226,8 +227,16 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
     }
 
     /** Polls until found or timeout. timeoutMs = 0 with [once] means a single check. */
-    private suspend fun waitFor(c: Condition, timeoutMs: Long, pollMs: Long, once: Boolean): MatchResult? {
+    /**
+     * Polls until found or timeout. timeoutMs = 0 with [once] means a single check.
+     * [stableMs] > 0: an image/text match must keep matching (same spot) for that long before it counts,
+     * so things that are still animating in are not acted on too early.
+     */
+    private suspend fun waitFor(c: Condition, timeoutMs: Long, pollMs: Long, once: Boolean, stableMs: Long = 0): MatchResult? {
         val start = SystemClock.uptimeMillis()
+        val needStable = stableMs > 0 && c !is Condition.Expr
+        var firstSeen = 0L
+        var firstPt: Pt? = null
         while (true) {
             checkpoint()
             val t0 = SystemClock.uptimeMillis()
@@ -243,9 +252,32 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                 else "$what not found in ${took}ms" + Detector.lastDebug.let { if (it.isBlank()) "" else ": $it" },
             )
             if (r != null) {
+                if (needStable) {
+                    val now = SystemClock.uptimeMillis()
+                    val fp = firstPt
+                    if (fp == null || abs(fp.x - r.point.x) > 12 || abs(fp.y - r.point.y) > 12) {
+                        firstSeen = now; firstPt = r.point
+                    }
+                    if (now - firstSeen < stableMs) {
+                        sleep(minOf(pollMs, 100L).coerceAtLeast(30))
+                        continue
+                    }
+                    RunLog.add(RunLog.Kind.CHECK, "$what stayed put for ${now - firstSeen}ms (needed $stableMs)")
+                }
                 if (c !is Condition.Expr) save(c.saveVar, Value.Point(r.point.x.toDouble(), r.point.y.toDouble()))
                 if (c is Condition.Text && r.text != null) save(c.saveTextVar, Value.Str(r.text))
+                // The virtual display is checked ~10x faster than a main-screen screenshot; pausing a little
+                // keeps macros from acting on buttons that are still animating in.
+                val settle = Settings.value.virtualSettleMs.toLong()
+                if (onVirtual && c !is Condition.Expr && settle > 0) {
+                    sleep(settle)
+                    RunLog.add(RunLog.Kind.WAIT, "Virtual display settle ${settle}ms")
+                }
                 return r
+            }
+            if (firstPt != null) {
+                RunLog.add(RunLog.Kind.CHECK, "$what disappeared before it was stable; waiting again")
+                firstPt = null
             }
             if (once && timeoutMs <= 0) return null
             if (timeoutMs > 0 && SystemClock.uptimeMillis() - start >= timeoutMs) return null
@@ -317,7 +349,7 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                     if (step.then.any { it.containsLabel(enter) }) runList(step.then, touch, "$num.", enter)
                     else runList(step.otherwise, touch, "$num.", enter)
                 } else {
-                    val r = waitFor(step.condition, long(step.waitMs), 400, once = true)
+                    val r = waitFor(step.condition, long(step.waitMs), 400, once = true, stableMs = long(step.stableMs))
                     if (r != null) runList(step.then, touch, "$num.") else runList(step.otherwise, touch, "$num.")
                 }
             }
@@ -348,7 +380,7 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                 RunLog.add(RunLog.Kind.WAIT, "Waited ${SystemClock.uptimeMillis() - t0}ms (asked $ms)")
             }
             is Step.WaitFor -> {
-                val r = waitFor(step.condition, long(step.timeoutMs), long(step.pollMs), once = false)
+                val r = waitFor(step.condition, long(step.timeoutMs), long(step.pollMs), once = false, stableMs = long(step.stableMs))
                 if (r == null && step.onTimeout == OnTimeout.STOP) {
                     throw StopSignal("Timed out at step $num (${step.title()})")
                 }

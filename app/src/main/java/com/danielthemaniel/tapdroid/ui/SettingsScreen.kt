@@ -67,6 +67,15 @@ fun SettingsScreen() {
                 "Time after tapping the capture notification, so the shade can close.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            SectionLabel("Virtual display")
+            SliderRow("Pause after a screen match", s.virtualSettleMs.toFloat(), 0f..1000f, format = { "${it.roundToInt()} ms" }) { v ->
+                set { it.copy(virtualSettleMs = (v / 25).roundToInt() * 25) }
+            }
+            Text(
+                "Image and text checks on the virtual display are about 10x faster than main-screen screenshots, so macros can tap buttons " +
+                    "that are still animating in. This pause after each match keeps them behaving like on the main screen.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             SectionLabel("Updates")
             UpdatesSection(s.autoUpdateCheck) { v -> set { it.copy(autoUpdateCheck = v) } }
             Spacer(Modifier.height(32.dp))

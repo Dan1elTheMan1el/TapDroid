@@ -2,6 +2,12 @@
 
 Versions up to 0.5.1 were released as **Tapline** (package `com.tapline`).
 
+## [0.8.1]
+- Virtual display: short pause after each image/text match (default 200 ms, Settings > Virtual display). Checks there take
+  ~30 ms versus ~250 ms for a main-screen screenshot, so macros were tapping buttons that were still animating in
+- "Must stay visible for (ms)" on Wait for image/text and If image/text: the match must hold still that long before it counts
+- Action log notes settle pauses, stability confirmations and matches that disappear
+
 ## [0.8.0]
 - Action log (home menu, or the info icon in the editor): every step, tap, swipe, gesture, key, wait and screen check of
   the last 10 runs with millisecond timestamps, the gap since the previous entry, and which screen the run targeted

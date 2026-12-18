@@ -220,6 +220,8 @@ sealed class Step {
         val timeoutMs: String = "0",
         val onTimeout: OnTimeout = OnTimeout.STOP,
         val pollMs: String = "400",
+        /** Image/text must keep matching this long before it counts (0 = off). */
+        val stableMs: String = "0",
     ) : Step()
 
     @Serializable @SerialName("if")
@@ -230,6 +232,8 @@ sealed class Step {
         val waitMs: String = "0",
         val then: List<Step> = emptyList(),
         val otherwise: List<Step> = emptyList(),
+        /** Image/text must keep matching this long before it counts (0 = off). */
+        val stableMs: String = "0",
         val collapsed: Boolean = false,
     ) : Step()
 
@@ -354,11 +358,13 @@ sealed class Step {
         is WaitFor -> buildString {
             append(condition.label()); append(condition.whereLabel())
             append(if (timeoutMs.trim() != "0") ", timeout $timeoutMs ms" else ", no timeout")
+            if (stableMs.trim() != "0" && stableMs.isNotBlank()) append(", stable $stableMs ms")
             appendSaves(condition)
         }
         is If -> buildString {
             append(condition.label()); append(condition.whereLabel())
             if (waitMs.trim() != "0") append(", up to $waitMs ms")
+            if (stableMs.trim() != "0" && stableMs.isNotBlank()) append(", stable $stableMs ms")
             appendSaves(condition)
         }
         is VarOp -> {

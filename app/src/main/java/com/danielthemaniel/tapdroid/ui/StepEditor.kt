@@ -126,6 +126,10 @@ fun StepEditorDialog(macroId: String, step: Step, fctx: FormulaContext, labels: 
                                 ChipRow(OnTimeout.entries, step.onTimeout, { it.label }) { update(step.copy(onTimeout = it)) }
                             }
                             DynField("Check every (ms)", step.pollMs) { update(step.copy(pollMs = it)) }
+                            if (step.condition !is Condition.Expr) {
+                                DynField("Must stay visible for (ms, 0 = off)", step.stableMs) { update(step.copy(stableMs = it)) }
+                                Hint("Keeps checking until the match holds still this long, so buttons that are fading or sliding in aren't tapped too early.")
+                            }
                         }
                         is Step.If -> {
                             ConditionEditor(step.condition, { update(step.copy(condition = it)) }) { saveImage ->
@@ -133,6 +137,9 @@ fun StepEditorDialog(macroId: String, step: Step, fctx: FormulaContext, labels: 
                             }
                             SectionLabel("Timing")
                             DynField("Keep checking for (ms, 0 = check once)", step.waitMs) { update(step.copy(waitMs = it)) }
+                            if (step.condition !is Condition.Expr) {
+                                DynField("Must stay visible for (ms, 0 = off)", step.stableMs) { update(step.copy(stableMs = it)) }
+                            }
                             Hint("Add steps under Then / Else in the list.")
                         }
                         is Step.VarOp -> VarOpEditor(step, update)

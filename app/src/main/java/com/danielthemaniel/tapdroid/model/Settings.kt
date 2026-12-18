@@ -26,6 +26,8 @@ data class AppSettings(
     val captureDelayMs: Int = 700,
     val vibrateOnStop: Boolean = true,
     val autoUpdateCheck: Boolean = true,
+    /** Pause after an image/text match on the virtual display, where checks are far faster than screenshots. */
+    val virtualSettleMs: Int = 200,
 )
 
 object Settings {
@@ -49,6 +51,7 @@ object Settings {
             captureDelayMs = prefs.getInt("capDelay", d.captureDelayMs),
             vibrateOnStop = prefs.getBoolean("vibStop", d.vibrateOnStop),
             autoUpdateCheck = prefs.getBoolean("autoUpdate", d.autoUpdateCheck),
+            virtualSettleMs = prefs.getInt("vSettle", d.virtualSettleMs),
         )
     }
 
@@ -70,6 +73,7 @@ object Settings {
             .putInt("capDelay", s.captureDelayMs)
             .putBoolean("vibStop", s.vibrateOnStop)
             .putBoolean("autoUpdate", s.autoUpdateCheck)
+            .putInt("vSettle", s.virtualSettleMs)
             .apply()
     }
 
