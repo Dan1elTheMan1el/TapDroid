@@ -2,6 +2,12 @@
 
 Versions up to 0.5.1 were released as **Tapline** (package `com.tapline`).
 
+## [0.7.1]
+- Virtual display window: macOS-style header with red (stop), yellow (minimize) and green (hide) lights, Back icon; no app name
+- Drag anywhere on the header, buttons included, to move the window
+- When the floating button's macro runs on the virtual display and the window is showing, play/pause (long-press to stop)
+  and the current step move into the window header, and the floating button hides
+
 ## [0.7.0]
 - Virtual display: run an app on a hidden second screen (created through Shizuku) while you keep using the phone
 - Floating window with live picture; touch it to use the app; Back, minimize to a bubble, hide, resize, stop

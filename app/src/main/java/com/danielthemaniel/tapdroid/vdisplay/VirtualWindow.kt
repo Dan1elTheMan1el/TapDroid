@@ -19,6 +19,7 @@ import android.widget.TextView
 import com.danielthemaniel.tapdroid.overlay.DragTapHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
@@ -30,6 +31,16 @@ class VirtualWindow(
     private val scope: CoroutineScope,
     private val onStop: () -> Unit,
 ) {
+    /** Play/pause state for the floating button's macro when it runs here; null hides the control. */
+    data class RunUi(val running: Boolean, val paused: Boolean, val status: String)
+
+    val runUi = MutableStateFlow<RunUi?>(null)
+    var onPlayPause: () -> Unit = {}
+    var onStopMacro: () -> Unit = {}
+
+    private var playIcon: HeaderIcon? = null
+    private var statusText: TextView? = null
+    private var shownHasPlay = false
     private val prefs = ctx.getSharedPreferences("vwindow", Context.MODE_PRIVATE)
     private var root: View? = null
     private var params: WindowManager.LayoutParams? = null
@@ -42,18 +53,21 @@ class VirtualWindow(
     fun attach() {
         if (job != null) return
         job = scope.launch {
-            combine(VirtualScreen.info, VirtualScreen.mode, VirtualScreen.recording) { i, m, r -> Triple(i, m, r) }
-                .collect { (info, mode, rec) ->
+            combine(VirtualScreen.info, VirtualScreen.mode, VirtualScreen.recording, runUi) { i, m, r, u -> State(i, m, r, u) }
+                .collect { st ->
+                    val info = st.info
                     if (info == null) { remove(); shownMode = null; return@collect }
-                    if (mode != shownMode || rec != shownRecording || root == null) {
+                    val hasPlay = st.run != null
+                    if (st.mode != shownMode || st.recording != shownRecording || hasPlay != shownHasPlay || root == null) {
                         remove()
-                        shownMode = mode; shownRecording = rec
-                        when (mode) {
-                            VirtualScreen.Mode.WINDOW -> showWindow(info, rec)
+                        shownMode = st.mode; shownRecording = st.recording; shownHasPlay = hasPlay
+                        when (st.mode) {
+                            VirtualScreen.Mode.WINDOW -> showWindow(info, st.recording, hasPlay)
                             VirtualScreen.Mode.BUBBLE -> showBubble()
                             VirtualScreen.Mode.HIDDEN -> {}
                         }
-                    } else updateTitle(info)
+                    }
+                    updateRun(st.run)
                 }
         }
     }
@@ -76,23 +90,19 @@ class VirtualWindow(
         PixelFormat.TRANSLUCENT,
     ).apply { gravity = Gravity.TOP or Gravity.START; this.x = x; this.y = y }
 
-    private var title: TextView? = null
+    private data class State(val info: VirtualScreen.Info?, val mode: VirtualScreen.Mode, val recording: Boolean, val run: RunUi?)
 
-    private fun label(info: VirtualScreen.Info) = info.appLabel ?: "Virtual display"
-
-    private fun updateTitle(info: VirtualScreen.Info) {
-        if (!shownRecording) title?.text = label(info)
+    private fun updateRun(run: RunUi?) {
+        playIcon?.kind = if (run?.running == true && !run.paused) HeaderIcon.Kind.PAUSE else HeaderIcon.Kind.PLAY
+        statusText?.text = run?.status.orEmpty()
     }
 
-    private fun button(text: String, color: Int = Color.WHITE, onClick: () -> Unit) = TextView(ctx).apply {
-        this.text = text
-        setTextColor(color)
-        textSize = 12f
-        setPadding(dp(8), dp(6), dp(8), dp(6))
+    private fun icon(kind: HeaderIcon.Kind, onClick: () -> Unit) = HeaderIcon(ctx, kind).apply {
+        layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
         setOnClickListener { onClick() }
     }
 
-    private fun showWindow(info: VirtualScreen.Info, recording: Boolean) {
+    private fun showWindow(info: VirtualScreen.Info, recording: Boolean, hasPlay: Boolean) {
         val screenW = ctx.resources.displayMetrics.widthPixels
         val width = prefs.getInt("w", (screenW * 0.45f).toInt()).coerceIn(dp(140), screenW)
         val p = overlayParams(prefs.getInt("x", dp(12)), prefs.getInt("y", dp(120)))
@@ -106,25 +116,45 @@ class VirtualWindow(
             setPadding(dp(2), dp(2), dp(2), dp(2))
         }
 
-        // Title bar: drag to move.
-        val bar = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val t = TextView(ctx).apply {
-            text = if (recording) "Recording gesture" else label(info)
-            setTextColor(if (recording) Color.rgb(239, 83, 80) else Color.WHITE)
-            textSize = 12f
-            maxLines = 1
-            setPadding(dp(8), dp(6), dp(4), dp(6))
+        // Header: macOS-style lights on the left, icons on the right. Drag anywhere on it to move the window.
+        var sx = 0; var sy = 0
+        val bar = DragHeader(
+            ctx,
+            onStart = { sx = p.x; sy = p.y },
+            onMove = { dx, dy ->
+                p.x = sx + dx; p.y = sy + dy
+                try { wm.updateViewLayout(col, p) } catch (_: Throwable) {}
+            },
+            onEnd = { prefs.edit().putInt("x", p.x).putInt("y", p.y).apply() },
+        ).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(1), dp(4), dp(1))
         }
-        title = t
-        bar.addView(t, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val status = TextView(ctx).apply {
+            setTextColor(if (recording) Color.rgb(255, 95, 87) else Color.argb(170, 255, 255, 255))
+            textSize = 11f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
+            text = if (recording) "Recording" else ""
+        }
         if (recording) {
-            bar.addView(button("Cancel") { VirtualScreen.cancelRecording() })
-            bar.addView(button("Done", Color.rgb(102, 187, 106)) { VirtualScreen.finishRecording() })
+            bar.addView(icon(HeaderIcon.Kind.CLOSE) { VirtualScreen.cancelRecording() })
+            bar.addView(status, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            bar.addView(icon(HeaderIcon.Kind.DONE) { VirtualScreen.finishRecording() })
+            statusText = null; playIcon = null
         } else {
-            bar.addView(button("Back") { VirtualScreen.pressKey(KeyEvent.KEYCODE_BACK) })
-            bar.addView(button("Min") { VirtualScreen.mode.value = VirtualScreen.Mode.BUBBLE })
-            bar.addView(button("Hide") { VirtualScreen.mode.value = VirtualScreen.Mode.HIDDEN })
-            bar.addView(button("Stop", Color.rgb(239, 83, 80)) { onStop() })
+            bar.addView(icon(HeaderIcon.Kind.CLOSE) { onStop() })
+            bar.addView(icon(HeaderIcon.Kind.MINIMIZE) { VirtualScreen.mode.value = VirtualScreen.Mode.BUBBLE })
+            bar.addView(icon(HeaderIcon.Kind.HIDE) { VirtualScreen.mode.value = VirtualScreen.Mode.HIDDEN })
+            bar.addView(status, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            statusText = status
+            bar.addView(icon(HeaderIcon.Kind.BACK) { VirtualScreen.pressKey(KeyEvent.KEYCODE_BACK) })
+            playIcon = if (hasPlay) icon(HeaderIcon.Kind.PLAY) { onPlayPause() }.also { pi ->
+                pi.setOnLongClickListener { onStopMacro(); true }
+                bar.addView(pi)
+            } else null
         }
         col.addView(bar, LinearLayout.LayoutParams(width, LinearLayout.LayoutParams.WRAP_CONTENT))
 
@@ -158,21 +188,6 @@ class VirtualWindow(
                     bar.layoutParams = LinearLayout.LayoutParams(w, LinearLayout.LayoutParams.WRAP_CONTENT)
                 }
                 MotionEvent.ACTION_UP -> prefs.edit().putInt("w", sv.layoutParams.width).apply()
-            }
-            true
-        }
-
-        var sx = 0; var sy = 0; var rx = 0f; var ry = 0f
-        t.setOnTouchListener { _, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { sx = p.x; sy = p.y; rx = e.rawX; ry = e.rawY }
-                MotionEvent.ACTION_MOVE -> {
-                    p.x = sx + (e.rawX - rx).toInt(); p.y = sy + (e.rawY - ry).toInt()
-                    try { wm.updateViewLayout(col, p) } catch (_: Throwable) {}
-                }
-                MotionEvent.ACTION_UP -> {
-                    prefs.edit().putInt("x", p.x).putInt("y", p.y).apply()
-                }
             }
             true
         }

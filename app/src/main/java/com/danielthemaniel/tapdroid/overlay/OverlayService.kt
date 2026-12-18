@@ -32,6 +32,8 @@ import com.danielthemaniel.tapdroid.model.Settings
 import com.danielthemaniel.tapdroid.shell.Shell
 import com.danielthemaniel.tapdroid.ui.MainActivity
 import com.danielthemaniel.tapdroid.vdisplay.VirtualScreen
+import com.danielthemaniel.tapdroid.model.RunOn
+import kotlinx.coroutines.flow.combine
 import com.danielthemaniel.tapdroid.vdisplay.VirtualWindow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -123,7 +125,7 @@ class OverlayService : Service() {
         runner.tapHook = { block -> if (block) catchTapOverlay() else catchTapPassthrough() }
         runner.captureHook = { hidden ->
             withContext(Dispatchers.Main) {
-                buttonRoot?.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
+                if (hidden) buttonRoot?.visibility = View.INVISIBLE else refreshHeader()
             }
             if (hidden) delay(80)
         }
@@ -133,6 +135,12 @@ class OverlayService : Service() {
         }
         runner.tapHookVirtual = { block -> VirtualScreen.awaitTap(block) }
         vwindow = VirtualWindow(this, wm, scope) { scope.launch { VirtualScreen.stop(); refreshNotification(); stopIfIdle() } }
+        vwindow.onPlayPause = { perform(ButtonAction.PLAY_PAUSE) }
+        vwindow.onStopMacro = { runner.stop() }
+        // Move play/pause into the window header while it shows and the macro runs there.
+        scope.launch {
+            combine(VirtualScreen.info, VirtualScreen.mode, MacroStore.macros) { _, _, _ -> }.collect { refreshHeader() }
+        }
         // The display lives in the Shizuku process; if that goes away, so does the display.
         scope.launch {
             Shell.state.collect { st ->
@@ -163,6 +171,7 @@ class OverlayService : Service() {
                 activeMacro.value = id
                 showButton()
                 setLabel(MacroStore.get(id ?: "")?.name ?: "No macro", 3000)
+                refreshHeader()
             }
             ACTION_RECORD -> showRecorder()
             ACTION_STOP_MACRO -> runner.stop()
@@ -293,6 +302,7 @@ class OverlayService : Service() {
         )
         wm.addView(root, params)
         buttonRoot = root; buttonView = btn; label = lbl; buttonParams = params
+        refreshHeader()
     }
 
     /** Full-screen see-through window that swallows one tap. */
@@ -381,7 +391,35 @@ class OverlayService : Service() {
         runner.start(m)
     }
 
+    private var runStatus = VirtualWindow.RunUi(running = false, paused = false, status = "")
+    private var statusClearJob: Job? = null
+
+    private fun macroOnVirtual() =
+        buttonRoot != null && macroId?.let { MacroStore.get(it) }?.runOn == RunOn.VIRTUAL && VirtualScreen.isRunning
+
+    /** Shows play/pause in the virtual window header (and hides the floating button) when they'd duplicate. */
+    private fun refreshHeader() {
+        if (!::vwindow.isInitialized) return
+        val onVd = macroOnVirtual()
+        vwindow.runUi.value = if (onVd) runStatus else null
+        val inWindow = onVd && VirtualScreen.mode.value == VirtualScreen.Mode.WINDOW
+        buttonRoot?.visibility = if (inWindow) View.GONE else View.VISIBLE
+    }
+
     private fun onStatus(s: MacroRunner.Status) {
+        statusClearJob?.cancel()
+        runStatus = when (s) {
+            is MacroRunner.Status.Idle -> VirtualWindow.RunUi(false, false, "")
+            is MacroRunner.Status.Running -> VirtualWindow.RunUi(true, s.paused, if (Settings.value.showLabel) s.label else "")
+            is MacroRunner.Status.Ended -> {
+                statusClearJob = scope.launch {
+                    delay(if (s.error) 8000 else 3000)
+                    runStatus = runStatus.copy(status = ""); refreshHeader()
+                }
+                VirtualWindow.RunUi(false, false, s.message)
+            }
+        }
+        refreshHeader()
         val btn = buttonView ?: return
         when (s) {
             is MacroRunner.Status.Idle -> btn.mode = ControlButtonView.Mode.IDLE
@@ -474,6 +512,7 @@ class OverlayService : Service() {
         removeButton()
         macroId = null
         activeMacro.value = null
+        refreshHeader()
         refreshNotification()
     }
 
