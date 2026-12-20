@@ -96,7 +96,8 @@ class VirtualWindow(
     private fun remove() {
         root?.let { try { wm.removeView(it) } catch (_: Throwable) {} }
         root2?.let { try { wm.removeView(it) } catch (_: Throwable) {} }
-        root = null; root2 = null; header = null; content = null
+        footer?.let { try { wm.removeView(it) } catch (_: Throwable) {} }
+        root = null; root2 = null; header = null; content = null; footer = null; footerParams = null; stepText = null
         VirtualScreen.setPreview(null)
     }
 
@@ -113,7 +114,10 @@ class VirtualWindow(
     private fun updateRun(run: RunUi?) {
         playIcon?.kind = if (run?.running == true && !run.paused) HeaderIcon.Kind.PAUSE else HeaderIcon.Kind.PLAY
         statusText?.text = run?.status.orEmpty()
+        stepText?.text = run?.status.orEmpty().ifBlank { "Ready" }
+        stepText?.alpha = if (run?.status.isNullOrBlank()) 0.5f else 1f
     }
+    private var stepText: TextView? = null
 
     private fun icon(kind: HeaderIcon.Kind, onClick: () -> Unit) = HeaderIcon(ctx, kind).apply {
         layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
@@ -133,11 +137,17 @@ class VirtualWindow(
         hp.width = width; hp.height = headerH(width)
         val cp = overlayParams(hp.x, hp.y + hp.height)
         cp.width = width; cp.height = previewHeight(width)
+        // Bottom bar with the running step; shown when the floating button's macro runs here.
+        val showFooter = hasPlay && !recording && Settings.value.showLabel
+        fun footerH(w: Int) = (iconSize(w) * 0.6f).toInt().coerceAtLeast(dp(12))
+        val fp = overlayParams(hp.x, cp.y + cp.height)
+        fp.width = width; fp.height = footerH(width)
         if (ghost) {
             cp.flags = cp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             // Android only lets touches pass through another app's overlay at <= 80% opacity.
             cp.alpha = Settings.value.ghostOpacity.coerceIn(0.05f, 0.8f)
             hp.alpha = 0.9f
+            fp.alpha = 0.9f
         }
 
         val accent = if (recording) Color.rgb(239, 83, 80) else if (ghost) Color.argb(120, 79, 195, 247) else Color.rgb(79, 195, 247)
@@ -149,6 +159,7 @@ class VirtualWindow(
             onMove = { dx, dy ->
                 hp.x = startX + dx; hp.y = startY + dy
                 cp.x = hp.x; cp.y = hp.y + hp.height
+                fp.x = hp.x; fp.y = cp.y + cp.height
                 relayout(hp, cp)
             },
             onEnd = { prefs.edit().putInt("x", hp.x).putInt("y", hp.y).apply() },
@@ -182,8 +193,8 @@ class VirtualWindow(
             add(HeaderIcon.Kind.CLOSE) { VirtualScreen.mode.value = VirtualScreen.Mode.HIDDEN }
             add(HeaderIcon.Kind.MINIMIZE) { VirtualScreen.mode.value = VirtualScreen.Mode.BUBBLE }
             add(HeaderIcon.Kind.EXPAND) { onOpenNormally() }
-            bar.addView(status, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            statusText = status
+            bar.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+            statusText = null
             add(if (ghost) HeaderIcon.Kind.GHOST_ON else HeaderIcon.Kind.GHOST) { VirtualScreen.ghost.value = !VirtualScreen.ghost.value }
             add(HeaderIcon.Kind.BACK) { VirtualScreen.pressKey(KeyEvent.KEYCODE_BACK) }
             playIcon = if (hasPlay) add(HeaderIcon.Kind.PLAY) { onPlayPause() }.also { pi ->
@@ -227,15 +238,49 @@ class VirtualWindow(
         frame.addView(tapHint, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         this.tapHint = tapHint
 
+        val footerBar = DragHeader(
+            ctx,
+            onStart = {},
+            onMove = { dx, dy ->
+                hp.x = startX + dx; hp.y = startY + dy
+                cp.x = hp.x; cp.y = hp.y + hp.height
+                fp.x = hp.x; fp.y = cp.y + cp.height
+                relayout(hp, cp)
+            },
+            onEnd = { prefs.edit().putInt("x", hp.x).putInt("y", hp.y).apply() },
+        ).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(20, 24, 30))
+                val r = dp(8).toFloat()
+                cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
+            }
+        }
+        footerBar.onStartHook = { startX = hp.x; startY = hp.y }
+        val step = TextView(ctx).apply {
+            setTextColor(Color.argb(200, 255, 255, 255))
+            textSize = 10f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            includeFontPadding = false
+        }
+        footerBar.addView(step, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+
         fun applySize(w: Int) {
             width = w
             val isz = iconSize(w)
             icons.forEach { it.layoutParams = LinearLayout.LayoutParams(isz, isz) }
             status.visibility = if (w < dp(170)) View.GONE else View.VISIBLE
+            fp.width = w; fp.height = footerH(w)
+            step.textSize = (footerH(w) * 0.62f) / ctx.resources.displayMetrics.scaledDensity
+            step.setPadding(isz / 4, 0, isz / 4, 0)
             bar.setPadding(isz / 6, 0, isz / 6, 0)
             hp.width = w; hp.height = headerH(w)
             cp.width = w; cp.height = previewHeight(w)
             cp.x = hp.x; cp.y = hp.y + hp.height
+            fp.x = hp.x; fp.y = cp.y + cp.height
             handle.layoutParams = FrameLayout.LayoutParams(handleSize(w), handleSize(w), Gravity.BOTTOM or Gravity.END)
         }
         applySize(width)
@@ -257,6 +302,10 @@ class VirtualWindow(
         header = bar; content = frame; contentParams = cp
         wm.addView(frame, cp)
         wm.addView(bar, hp)
+        if (showFooter) {
+            wm.addView(footerBar, fp)
+            footer = footerBar; footerParams = fp; stepText = step
+        }
         root = bar; root2 = frame; params = hp
     }
 
@@ -267,12 +316,15 @@ class VirtualWindow(
         try {
             header?.let { wm.updateViewLayout(it, hp) }
             content?.let { wm.updateViewLayout(it, cp) }
+            footer?.let { f -> footerParams?.let { wm.updateViewLayout(f, it) } }
         } catch (_: Throwable) {}
     }
 
     private var header: View? = null
     private var content: View? = null
     private var root2: View? = null
+    private var footer: View? = null
+    private var footerParams: WindowManager.LayoutParams? = null
     private var startX = 0
     private var startY = 0
 

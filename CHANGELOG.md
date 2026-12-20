@@ -2,6 +2,9 @@
 
 Versions up to 0.5.1 were released as **Tapline** (package `com.tapline`).
 
+## 0.8.4
+- The floating window has a small bar underneath showing the running step; the header keeps just the buttons.
+
 ## 0.8.3
 - Opening the window's app full screen (green button) no longer stops a running macro: it carries on on the main screen.
 - Capture tap now shows a "Tap to capture" layer in the floating window while it waits.
