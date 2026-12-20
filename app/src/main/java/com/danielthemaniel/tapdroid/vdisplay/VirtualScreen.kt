@@ -46,6 +46,8 @@ object VirtualScreen {
     val recording = MutableStateFlow(false)
     /** Ghost mode: the window turns see-through and lets taps fall through to what's underneath. */
     val ghost = MutableStateFlow(false)
+    /** A Capture tap step is waiting for a tap in the window (the window shows a hint layer). */
+    val awaitingTap = MutableStateFlow(false)
 
     private var reader: ImageReader? = null
     private var thread: HandlerThread? = null
@@ -278,13 +280,16 @@ object VirtualScreen {
     suspend fun awaitTap(block: Boolean): Pt {
         if (!isRunning) throw IllegalStateException("The virtual display isn't running")
         mode.value = Mode.WINDOW
+        ghost.value = false
         val d = CompletableDeferred<Pt>()
         tapBlock = block
         tapWaiter = d
+        awaitingTap.value = true
         try {
             return d.await()
         } finally {
             if (tapWaiter === d) tapWaiter = null
+            awaitingTap.value = false
         }
     }
 

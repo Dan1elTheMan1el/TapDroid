@@ -8,7 +8,8 @@ import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.roundToLong
 
-class TouchInjector(private val svc: IShellService, private val displayId: Int = 0) {
+/** [display] is read for every event, so a run can move from the virtual display to the main screen mid-way. */
+class TouchInjector(private val svc: IShellService, private val display: () -> Int = { 0 }) {
 
     private fun now() = SystemClock.uptimeMillis()
 
@@ -19,6 +20,7 @@ class TouchInjector(private val svc: IShellService, private val displayId: Int =
 
     private fun send(action: Int, down: Long, ids: IntArray, xs: FloatArray, ys: FloatArray) {
         val t0 = now()
+        val displayId = display()
         val ok = if (displayId == 0) svc.injectTouch(action, down, t0, ids, xs, ys)
         else svc.injectTouchOn(displayId, action, down, t0, ids, xs, ys)
         val took = now() - t0

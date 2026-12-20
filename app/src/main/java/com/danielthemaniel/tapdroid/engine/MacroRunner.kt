@@ -116,7 +116,7 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                     val vi = com.danielthemaniel.tapdroid.vdisplay.VirtualScreen.info.value
                     "virtual display $displayId (${vi?.width}x${vi?.height}, ${vi?.appLabel ?: "no app"})"
                 } else "main screen")
-                val touch = TouchInjector(svc, displayId)
+                val touch = TouchInjector(svc) { displayId }
                 try {
                     runList(macro.steps, touch)
                 } catch (gs: GotoSignal) {
@@ -134,6 +134,24 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
             } finally {
                 if (g == gen) LastRun.publish(macro.id, runScope.locals)
             }
+        }
+    }
+
+    /**
+     * The virtual display's app is being opened full screen: keep the run going on the main screen.
+     * The run is held paused while [transition] moves the app, so no step lands mid-switch.
+     */
+    suspend fun moveToMainScreen(transition: suspend () -> Unit) {
+        if (!isActive || displayId == 0) { transition(); return }
+        val wasPaused = paused.value
+        paused.value = true
+        try {
+            displayId = 0
+            RunLog.add(RunLog.Kind.INFO, "App opened full screen; continuing on the main screen")
+            transition()
+            delay(600)
+        } finally {
+            if (!wasPaused) paused.value = false
         }
     }
 
@@ -489,7 +507,9 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
     }
 
     /** Current frame of the virtual display (fails clearly if it was stopped mid-run). */
-    private fun grabVirtual(): android.graphics.Bitmap {
+    private suspend fun grabVirtual(): android.graphics.Bitmap {
+        // The run moved to the main screen between the check and this call (app opened full screen).
+        if (displayId == 0) return ScreenGrabber.capture()
         if (com.danielthemaniel.tapdroid.vdisplay.VirtualScreen.displayId != displayId) throw StepError("The virtual display was stopped")
         return com.danielthemaniel.tapdroid.vdisplay.VirtualScreen.capture()
     }

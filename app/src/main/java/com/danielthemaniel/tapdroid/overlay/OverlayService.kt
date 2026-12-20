@@ -135,11 +135,13 @@ class OverlayService : Service() {
         runner.tapHookVirtual = { block -> VirtualScreen.awaitTap(block) }
         vwindow = VirtualWindow(this, wm, scope) {
             scope.launch {
-                runner.stop()
-                try { VirtualScreen.openNormally(applicationContext) } catch (e: Exception) {
-                    Toast.makeText(this@OverlayService, "Couldn't open the app: ${e.message}", Toast.LENGTH_LONG).show()
+                // A running macro follows the app to the main screen instead of stopping.
+                runner.moveToMainScreen {
+                    try { VirtualScreen.openNormally(applicationContext) } catch (e: Exception) {
+                        Toast.makeText(this@OverlayService, "Couldn't open the app: ${e.message}", Toast.LENGTH_LONG).show()
+                    }
                 }
-                refreshNotification(); stopIfIdle()
+                refreshNotification(); refreshHeader(); stopIfIdle()
             }
         }
         vwindow.onPlayPause = { perform(ButtonAction.PLAY_PAUSE) }

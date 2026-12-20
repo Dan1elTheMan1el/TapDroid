@@ -2,6 +2,10 @@
 
 Versions up to 0.5.1 were released as **Tapline** (package `com.tapline`).
 
+## 0.8.3
+- Opening the window's app full screen (green button) no longer stops a running macro: it carries on on the main screen.
+- Capture tap now shows a "Tap to capture" layer in the floating window while it waits.
+
 ## [0.8.2]
 - Window header scales with the window (icons shrink, step text hides when narrow); minimum width is now 60dp
 - Ghost button: makes the window see-through and lets taps pass to the app underneath; header stays usable.

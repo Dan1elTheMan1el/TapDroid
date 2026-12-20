@@ -55,6 +55,9 @@ class VirtualWindow(
 
     fun attach() {
         if (job != null) return
+        scope.launch {
+            VirtualScreen.awaitingTap.collect { waiting -> tapHint?.visibility = if (waiting) View.VISIBLE else View.GONE }
+        }
         // Live ghost-opacity changes from Settings.
         scope.launch {
             Settings.state.map { it.ghostOpacity }.distinctUntilChanged().collect { a ->
@@ -211,6 +214,19 @@ class VirtualWindow(
         }
         frame.addView(handle, FrameLayout.LayoutParams(handleSize(width), handleSize(width), Gravity.BOTTOM or Gravity.END))
 
+        // Hint layer while a Capture tap step waits; not clickable, so the tap still reaches the picture below.
+        val tapHint = TextView(ctx).apply {
+            text = "Tap to capture"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.argb(70, 79, 195, 247))
+            isClickable = false
+            visibility = if (VirtualScreen.awaitingTap.value) View.VISIBLE else View.GONE
+        }
+        frame.addView(tapHint, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        this.tapHint = tapHint
+
         fun applySize(w: Int) {
             width = w
             val isz = iconSize(w)
@@ -245,6 +261,7 @@ class VirtualWindow(
     }
 
     private var contentParams: WindowManager.LayoutParams? = null
+    private var tapHint: View? = null
 
     private fun relayout(hp: WindowManager.LayoutParams, cp: WindowManager.LayoutParams) {
         try {
