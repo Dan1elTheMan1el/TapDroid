@@ -2,6 +2,9 @@
 
 Versions up to 0.5.1 were released as **Tapline** (package `com.tapline`).
 
+## 0.10.1
+- The Running page scrolls as a whole; the live log has a fixed height instead of being squeezed by the cards above it.
+
 ## 0.10.0
 - Action blocks: reusable sets of steps with named inputs, their own local variables, and any number of outputs (or none). Make them under Macros > Action blocks.
 - New "Run block" step (Add step > Action blocks): fill in each input with a value, formula or text, and choose which variable each output goes to.

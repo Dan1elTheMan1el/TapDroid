@@ -7,6 +7,8 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -47,7 +49,11 @@ fun RunningPage(modifier: Modifier) {
         if (entries.isNotEmpty() && follow) listState.scrollToItem(entries.size - 1)
     }
 
-    Column(modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // The whole page scrolls; the log has its own fixed-height box that scrolls inside it.
+    Column(
+        modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         Spacer(Modifier.height(0.dp))
         VirtualDisplayCard()
         RunControlsCard()
@@ -63,7 +69,7 @@ fun RunningPage(modifier: Modifier) {
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth().weight(1f),
+            modifier = Modifier.fillMaxWidth().height(360.dp),
         ) {
             if (entries.isEmpty()) Text(
                 "Steps, taps, waits and screen checks show up here as a macro runs.",
@@ -72,7 +78,7 @@ fun RunningPage(modifier: Modifier) {
                 modifier = Modifier.padding(12.dp),
             ) else LogEntries(entries, listState, Modifier.fillMaxSize())
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(12.dp))
     }
 }
 
