@@ -37,4 +37,7 @@ interface IShellService {
 
     /** Removes the virtual display (apps on it are closed). */
     void releaseVirtualDisplay() = 11;
+
+    /** Why the last refused injection failed ("" if none since the last call). */
+    String lastInjectError() = 12;
 }

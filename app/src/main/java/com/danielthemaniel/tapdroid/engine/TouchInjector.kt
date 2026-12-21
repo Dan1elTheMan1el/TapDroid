@@ -18,21 +18,35 @@ class TouchInjector(private val svc: IShellService, private val display: () -> I
     private var sent = 0
     private var slowest = 0L
 
+    private var lastDisplay = 0
+    private var refusedWhy = ""
+
     private fun send(action: Int, down: Long, ids: IntArray, xs: FloatArray, ys: FloatArray) {
         val t0 = now()
         val displayId = display()
-        val ok = if (displayId == 0) svc.injectTouch(action, down, t0, ids, xs, ys)
-        else svc.injectTouchOn(displayId, action, down, t0, ids, xs, ys)
+        lastDisplay = displayId
+        val ok = try {
+            if (displayId == 0) svc.injectTouch(action, down, t0, ids, xs, ys)
+            else svc.injectTouchOn(displayId, action, down, t0, ids, xs, ys)
+        } catch (e: android.os.RemoteException) {
+            com.danielthemaniel.tapdroid.shell.Shell.refresh()
+            throw IllegalStateException("The Shizuku helper stopped mid-run (Android may have killed it). Run the macro again.")
+        }
         val took = now() - t0
         sent++
-        if (!ok) failed++
+        if (!ok) {
+            failed++
+            if (refusedWhy.isBlank()) refusedWhy = runCatching { svc.lastInjectError() }.getOrDefault("")
+        }
         if (took > slowest) slowest = took
     }
 
-    private fun resetStats() { failed = 0; sent = 0; slowest = 0 }
+    private fun resetStats() { failed = 0; sent = 0; slowest = 0; refusedWhy = "" }
 
     private fun stats(): String =
-        "$sent events" + (if (failed > 0) ", $failed REFUSED" else "") + (if (slowest >= 20) ", slowest injection ${slowest}ms" else "")
+        (if (lastDisplay == 0) "main screen" else "virtual display $lastDisplay") + ", $sent events" +
+            (if (failed > 0) ", $failed REFUSED" + (if (refusedWhy.isNotBlank()) " ($refusedWhy)" else "") else "") +
+            (if (slowest >= 20) ", slowest injection ${slowest}ms" else "")
 
     private fun p(x: Float, y: Float) = "(${x.toInt()}, ${y.toInt()})"
 

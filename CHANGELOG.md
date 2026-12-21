@@ -2,6 +2,12 @@
 
 Versions up to 0.5.1 were released as **Tapline** (package `com.tapline`).
 
+## 0.10.2
+- Fix: if the Shizuku helper process was restarted (for example killed by Android while idle), the virtual display died with it but TapDroid kept sending taps to it, so taps silently stopped working. TapDroid now notices (helper restart or display removed), closes the display cleanly and tells you.
+- A run aimed at a virtual display that's gone now stops with a clear error instead of tapping nothing.
+- Reconnecting to the Shizuku helper can no longer get stuck after a bind that never answered.
+- Action log: every tap, swipe and gesture says whether it went to the main screen or the virtual display, and why Android refused an event if it did.
+
 ## 0.10.1
 - The Running page scrolls as a whole; the live log has a fixed height instead of being squeezed by the cards above it.
 

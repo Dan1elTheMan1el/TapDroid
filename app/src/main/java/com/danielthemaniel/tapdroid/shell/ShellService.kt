@@ -24,6 +24,9 @@ class ShellService : IShellService.Stub() {
     private val streams = CopyOnWriteArrayList<Closeable>()
     private var injectTarget: Any? = null
     private var injectMethod: Method? = null
+    @Volatile private var injectError = ""
+
+    override fun lastInjectError(): String = injectError.also { injectError = "" }
 
     override fun destroy() {
         stopStreams()
@@ -75,8 +78,21 @@ class ShellService : IShellService.Stub() {
             injectTarget = inst
         }
         // 0 = INJECT_INPUT_EVENT_MODE_ASYNC
-        return injectMethod!!.invoke(injectTarget, ev, mode) as Boolean
+        return try {
+            val ok = injectMethod!!.invoke(injectTarget, ev, mode) as Boolean
+            if (!ok) injectError = "Android refused the event (display ${(ev as? MotionEvent)?.let { displayOf(it) } ?: "?"})"
+            ok
+        } catch (t: Throwable) {
+            val cause = (t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t
+            injectError = "${cause.javaClass.simpleName}: ${cause.message}"
+            // Look the input manager up again next time in case the cached one went bad.
+            injectMethod = null; injectTarget = null
+            false
+        }
     }
+
+    private fun displayOf(ev: MotionEvent): Int =
+        try { MotionEvent::class.java.getMethod("getDisplayId").invoke(ev) as Int } catch (_: Throwable) { -1 }
 
     override fun injectTouch(
         action: Int, downTime: Long, eventTime: Long,
@@ -113,7 +129,9 @@ class ShellService : IShellService.Stub() {
         // On the virtual display, wait for downs/ups to be handled so a busy app can't receive a backlog
         // of taps at once (which made waits look skipped). Moves stay async so gestures keep their pace.
         val mode = if (displayId != 0 && (action and MotionEvent.ACTION_MASK) != MotionEvent.ACTION_MOVE) 2 else 0
-        return try { onDisplay(ev, displayId); inject(ev, mode) } catch (t: Throwable) { false } finally { ev.recycle() }
+        return try { onDisplay(ev, displayId); inject(ev, mode) } catch (t: Throwable) {
+            injectError = "${t.javaClass.simpleName}: ${t.message}"; false
+        } finally { ev.recycle() }
     }
 
     override fun injectKey(keyCode: Int): Boolean = injectKeyMeta(keyCode, 0)

@@ -168,13 +168,27 @@ class OverlayService : Service() {
             combine(VirtualScreen.info, VirtualScreen.mode, MacroStore.macros) { _, _, _ -> }.collect { refreshHeader() }
         }
         // The display lives in the Shizuku process; if that goes away, so does the display.
+        // This includes the helper process alone restarting (Shizuku itself stays up), which used to leave the
+        // app sending taps to a display that no longer existed.
         scope.launch {
-            Shell.state.collect { st ->
-                if (st != Shell.State.READY && st != Shell.State.CONNECTING && VirtualScreen.isRunning) {
-                    VirtualScreen.cleanup()
-                    Toast.makeText(this@OverlayService, "Virtual display closed: Shizuku disconnected", Toast.LENGTH_LONG).show()
-                    refreshNotification(); stopIfIdle()
+            combine(Shell.state, Shell.connection) { st, conn -> st to conn }.collect { (st, conn) ->
+                if (!VirtualScreen.isRunning) return@collect
+                val why = when {
+                    st == Shell.State.NOT_RUNNING || st == Shell.State.NO_PERMISSION -> "Shizuku disconnected"
+                    conn != VirtualScreen.madeOnConnection -> "the Shizuku helper was restarted (Android may have killed it)"
+                    else -> null
                 }
+                if (why != null) VirtualScreen.lost.value = why
+            }
+        }
+        scope.launch {
+            VirtualScreen.lost.collect { why ->
+                if (why == null || !VirtualScreen.isRunning) return@collect
+                VirtualScreen.lost.value = null
+                com.danielthemaniel.tapdroid.engine.RunLog.add(com.danielthemaniel.tapdroid.engine.RunLog.Kind.ERROR, "Virtual display lost: $why")
+                VirtualScreen.cleanup()
+                Toast.makeText(this@OverlayService, "Virtual display closed: $why. Start it again from TapDroid.", Toast.LENGTH_LONG).show()
+                refreshNotification(); refreshHeader(); stopIfIdle()
             }
         }
         scope.launch {

@@ -65,6 +65,22 @@ object VirtualScreen {
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val inputExec = Executors.newSingleThreadExecutor()
 
+    /** Why the display just disappeared without being stopped (helper restarted, Android removed it). */
+    val lost = MutableStateFlow<String?>(null)
+    /** [Shell.connection] when the display was made; any change means the helper (and display) is gone. */
+    @Volatile var madeOnConnection = -1
+        private set
+    private var displayListener: DisplayManager.DisplayListener? = null
+    private var appCtx: Context? = null
+
+    /** False when the display is gone even though nobody stopped it. */
+    fun stillThere(ctx: Context? = appCtx): Boolean {
+        val i = _info.value ?: return false
+        if (Shell.connection.value != madeOnConnection) return false
+        val dm = ctx?.getSystemService(DisplayManager::class.java) ?: return true
+        return dm.getDisplay(i.displayId) != null
+    }
+
     val isRunning get() = _info.value != null
     /** The window is showing (not minimized or hidden): macros started now run in it. */
     val isFloating get() = isRunning && mode.value == Mode.WINDOW
@@ -73,7 +89,9 @@ object VirtualScreen {
     suspend fun start(ctx: Context, packageName: String?, restart: Boolean) {
         if (isRunning) { if (packageName != null) launch(ctx, packageName, restart); return }
         val svc = Shell.require()
+        val made = Shell.connection.value
         val dm = ctx.getSystemService(DisplayManager::class.java)
+        appCtx = ctx.applicationContext
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION") dm.getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(metrics)
         // Always portrait, phone-sized, so coordinates match the main screen held upright.
@@ -98,6 +116,17 @@ object VirtualScreen {
         val dt = HandlerThread("virtual-preview").apply { start() }
         drawThread = dt; drawHandler = Handler(dt.looper)
         _info.value = Info(id, w, h, dpi, null, null)
+        madeOnConnection = made
+        lost.value = null
+        val l = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) {}
+            override fun onDisplayChanged(displayId: Int) {}
+            override fun onDisplayRemoved(displayId: Int) {
+                if (displayId == _info.value?.displayId) lost.value = "Android removed the virtual display"
+            }
+        }
+        dm.registerDisplayListener(l, Handler(android.os.Looper.getMainLooper()))
+        displayListener = l
         mode.value = Mode.WINDOW
         if (packageName != null) launch(ctx, packageName, restart)
     }
@@ -149,6 +178,8 @@ object VirtualScreen {
 
     /** Local cleanup, also used when the shell service dies (which removes the display). */
     fun cleanup() {
+        displayListener?.let { l -> appCtx?.getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(l) }
+        displayListener = null
         preview = null; appPreview = null
         synchronized(lock) {
             latest = null

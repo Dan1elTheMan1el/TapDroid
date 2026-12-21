@@ -125,7 +125,20 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                     val vi = com.danielthemaniel.tapdroid.vdisplay.VirtualScreen.info.value
                     "virtual display $displayId (${vi?.width}x${vi?.height}, ${vi?.appLabel ?: "no app"})"
                 } else "main screen")
-                val touch = TouchInjector(svc) { displayId }
+                var checkedAt = 0L
+                val touch = TouchInjector(svc) {
+                    val d = displayId
+                    // Never aim at a virtual display that has since disappeared; taps there go nowhere.
+                    // (The full check asks the system, so it runs at most every half second.)
+                    val now = SystemClock.uptimeMillis()
+                    val full = now - checkedAt > 500
+                    if (full) checkedAt = now
+                    if (d != 0 && (com.danielthemaniel.tapdroid.vdisplay.VirtualScreen.displayId != d ||
+                            (full && !com.danielthemaniel.tapdroid.vdisplay.VirtualScreen.stillThere()))) {
+                        throw StepError("The virtual display is gone, so the tap had nowhere to go. Start it again and rerun.")
+                    }
+                    d
+                }
                 try {
                     runList(macro.steps, touch)
                 } catch (gs: GotoSignal) {
