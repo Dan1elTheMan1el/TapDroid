@@ -21,7 +21,33 @@ data class Macro(
     val updated: Long = System.currentTimeMillis(),
     /** Local variables and their starting values (expression source). Reset at the start of every run. */
     val vars: List<VarDecl> = emptyList(),
+    /** Set for an action block: a reusable set of steps that macros run with a "Run block" step. */
+    val block: BlockSpec? = null,
+) {
+    val isBlock get() = block != null
+}
+
+/** An action block's interface. Inputs arrive as local variables; outputs are read from its locals when it ends. */
+@Serializable
+data class BlockSpec(
+    val description: String = "",
+    val inputs: List<BlockInput> = emptyList(),
+    val outputs: List<BlockOutput> = emptyList(),
 )
+
+enum class InputKind(val label: String) { VALUE("Value / formula"), TEXT("Text") }
+
+@Serializable
+data class BlockInput(
+    val name: String = "input",
+    val kind: InputKind = InputKind.VALUE,
+    /** Used when a Run block step leaves the input empty. Formula (VALUE) or template (TEXT). */
+    val default: String = "",
+    val description: String = "",
+)
+
+@Serializable
+data class BlockOutput(val name: String = "result", val description: String = "")
 
 @Serializable
 data class VarDecl(val name: String, val init: String = "0")
@@ -316,6 +342,22 @@ sealed class Step {
     @Serializable @SerialName("stop")
     data class StopMacro(override val id: String = newId()) : Step()
 
+    /**
+     * Runs an action block. [args]: input name to formula/template (empty = the input's default).
+     * [outs]: output name to the variable here that receives it (empty = not saved).
+     */
+    @Serializable @SerialName("callblock")
+    data class CallBlock(
+        override val id: String = newId(),
+        val blockId: String = "",
+        val args: Map<String, String> = emptyMap(),
+        val outs: Map<String, String> = emptyMap(),
+    ) : Step()
+
+    /** Leaves the action block it's in (outputs are taken from its variables). In a macro, ends the macro. */
+    @Serializable @SerialName("return")
+    data class Return(override val id: String = newId()) : Step()
+
     fun title(): String = when (this) {
         is Group -> name.ifBlank { "Group" }
         is PasteText -> when (mode) { PasteMode.PASTE -> "Paste text"; PasteMode.SET_TEXT -> "Set field text"; PasteMode.TYPE -> "Type text"; PasteMode.COPY -> "Copy text" }
@@ -341,6 +383,8 @@ sealed class Step {
         is Vibrate -> "Vibrate"
         is Break -> "Break loop"
         is StopMacro -> "Stop macro"
+        is CallBlock -> MacroStore.get(blockId)?.takeIf { it.isBlock }?.name ?: "Action block (missing)"
+        is Return -> "Return"
     }
 
     fun summary(): String = when (this) {
@@ -398,6 +442,15 @@ sealed class Step {
         is Vibrate -> "$ms ms"
         is Break -> "Exit the innermost repeat"
         is StopMacro -> "End the macro here"
+        is CallBlock -> {
+            val b = MacroStore.get(blockId)?.block
+            if (b == null) "Pick a block" else {
+                val ins = b.inputs.map { i -> "${i.name} = " + (args[i.name]?.takeIf { it.isNotBlank() }?.let { if (i.kind == InputKind.TEXT) "\"$it\"" else it } ?: "default") }
+                val outsL = b.outputs.mapNotNull { o -> outs[o.name]?.takeIf { it.isNotBlank() }?.let { "${o.name} -> ${varSource(it)}" } }
+                (ins + outsL).joinToString(", ").ifBlank { "No inputs or outputs" }
+            }
+        }
+        is Return -> "Leave the block here"
     }
 
     /** Deep copy with fresh ids. */
@@ -426,6 +479,8 @@ sealed class Step {
         is Vibrate -> copy(id = newId())
         is Break -> copy(id = newId())
         is StopMacro -> copy(id = newId())
+        is CallBlock -> copy(id = newId())
+        is Return -> copy(id = newId())
     }
 }
 
@@ -554,6 +609,9 @@ fun List<Step>.walk(): Sequence<Step> = sequence {
 
 fun Step.containsLabel(name: String): Boolean =
     (this is Step.Label && this.name == name) || childLists().any { l -> l.any { it.containsLabel(name) } }
+
+/** Ids of the action blocks these steps run directly. */
+fun List<Step>.blockIds(): Set<String> = walk().filterIsInstance<Step.CallBlock>().map { it.blockId }.filter { it.isNotBlank() }.toSet()
 
 fun List<Step>.labels(): List<String> = walk().filterIsInstance<Step.Label>().map { it.name }.toList()
 

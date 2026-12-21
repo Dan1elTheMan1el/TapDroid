@@ -34,7 +34,7 @@ private sealed class VarEdit {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VariablesScreen(macroId: String?) {
-    val macros by MacroStore.macros.collectAsState()
+    val macros by MacroStore.all.collectAsState()
     val macro: Macro? = macroId?.let { id -> macros.firstOrNull { it.id == id } }
     val globals by GlobalVars.values.collectAsState()
     val lastRun by LastRun.locals.collectAsState()

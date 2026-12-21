@@ -47,9 +47,16 @@ fun TransferMenu() {
         if (uri == null || job == null) return@rememberLauncherForActivityResult
         scope.launch {
             val msg = try {
-                val macros = MacroStore.macros.value.filter { it.id in job.first }
+                // Blocks the chosen macros run come along, so the export works on its own.
+                val wanted = MacroStore.withBlocks(job.first)
+                val macros = MacroStore.all.value.filter { it.id in wanted }
                 withContext(Dispatchers.IO) { MacroTransfer.export(ctx, uri, macros, job.second) }
-                "Exported ${macros.size} macro${if (macros.size == 1) "" else "s"}"
+                val nb = macros.count { it.isBlock }
+                val nm = macros.size - nb
+                "Exported " + listOfNotNull(
+                    if (nm > 0) "$nm macro${if (nm == 1) "" else "s"}" else null,
+                    if (nb > 0) "$nb block${if (nb == 1) "" else "s"}" else null,
+                ).joinToString(" and ")
             } catch (e: Exception) { "Export failed: ${e.message}" }
             Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
         }
@@ -75,7 +82,7 @@ fun TransferMenu() {
             })
             DropdownMenuItem(text = { Text("Export macros") }, onClick = {
                 menu = false
-                TransferUi.exportPreselect.value = MacroStore.macros.value.map { it.id }.toSet()
+                TransferUi.exportPreselect.value = MacroStore.all.value.map { it.id }.toSet()
             })
         }
     }
@@ -122,7 +129,7 @@ private fun CheckRow(checked: Boolean, title: String, sub: String?, onChange: (B
 
 @Composable
 private fun ExportDialog(preselected: Set<String>, onDismiss: () -> Unit, onExport: (Set<String>, Boolean) -> Unit) {
-    val macros by MacroStore.macros.collectAsState()
+    val macros by MacroStore.all.collectAsState()
     val globalCount = GlobalVars.values.collectAsState().value.size
     var sel by remember { mutableStateOf(preselected) }
     var globals by remember { mutableStateOf(globalCount > 0 && preselected.size > 1) }
@@ -139,9 +146,11 @@ private fun ExportDialog(preselected: Set<String>, onDismiss: () -> Unit, onExpo
                 }
                 LazyColumn(Modifier.heightIn(max = 320.dp)) {
                     items(macros, key = { it.id }) { m ->
-                        CheckRow(m.id in sel, m.name, "${m.steps.countAll()} steps") { c -> sel = if (c) sel + m.id else sel - m.id }
+                        CheckRow(m.id in sel, m.name, (if (m.isBlock) "Action block, " else "") + "${m.steps.countAll()} steps") { c -> sel = if (c) sel + m.id else sel - m.id }
                     }
                 }
+                val extra = MacroStore.withBlocks(sel).size - sel.size
+                if (extra > 0) Text("Plus $extra action block${if (extra == 1) "" else "s"} the chosen macros use.", style = MaterialTheme.typography.bodySmall)
                 if (globalCount > 0) CheckRow(globals, "Include global variables", "$globalCount shared \$\$ variables") { globals = it }
                 Text("Saved as a .zip with any captured images. Import it in TapDroid or Tapline.", style = MaterialTheme.typography.bodySmall)
             }
@@ -154,7 +163,7 @@ private fun ExportDialog(preselected: Set<String>, onDismiss: () -> Unit, onExpo
 @Composable
 private fun ImportDialog(p: MacroTransfer.Preview, onDismiss: () -> Unit, onImport: (Set<String>, Boolean, Boolean) -> Unit) {
     val all = p.bundle.macros
-    val existingNames = MacroStore.macros.value.map { it.name }.toSet()
+    val existingNames = MacroStore.all.value.map { it.name }.toSet()
     var sel by remember { mutableStateOf(all.map { it.id }.toSet()) }
     var globals by remember { mutableStateOf(p.bundle.globals.isNotEmpty()) }
     var overwrite by remember { mutableStateOf(false) }
@@ -172,7 +181,7 @@ private fun ImportDialog(p: MacroTransfer.Preview, onDismiss: () -> Unit, onImpo
                     items(all, key = { it.id }) { m ->
                         CheckRow(
                             m.id in sel, m.name,
-                            "${m.steps.countAll()} steps" + if (m.name in existingNames) "; you already have one with this name, it'll be added as \"${m.name} (imported)\"" else "",
+                            (if (m.isBlock) "Action block, " else "") + "${m.steps.countAll()} steps" + if (m.name in existingNames) "; you already have one with this name, it'll be added as \"${m.name} (imported)\"" else "",
                         ) { c -> sel = if (c) sel + m.id else sel - m.id }
                     }
                 }

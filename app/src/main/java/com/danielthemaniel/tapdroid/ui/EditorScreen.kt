@@ -96,8 +96,10 @@ private fun flatten(list: List<Step>, key: String, depth: Int, prefix: String, o
 fun localNames(m: Macro): List<String> {
     val out = LinkedHashSet<String>()
     m.vars.forEach { out += it.name }
+    m.block?.let { b -> b.inputs.forEach { out += it.name }; b.outputs.forEach { out += it.name } }
     fun add(ref: String) { VarRef.parse(ref)?.let { if (!it.global) out += it.name } }
     for (s in m.steps.walk()) when (s) {
+        is Step.CallBlock -> s.outs.values.forEach { add(it) }
         is Step.VarOp -> add(s.target)
         is Step.SetVar -> add(s.name)
         is Step.RandomPoint -> add(s.name)
@@ -116,6 +118,7 @@ fun globalNamesUsed(m: Macro): List<String> {
     val out = LinkedHashSet<String>(GlobalVars.values.value.keys)
     fun add(ref: String) { VarRef.parse(ref)?.let { if (it.global) out += it.name } }
     for (s in m.steps.walk()) when (s) {
+        is Step.CallBlock -> s.outs.values.forEach { add(it) }
         is Step.VarOp -> add(s.target)
         is Step.RandomPoint -> add(s.name)
         is Step.WaitFor -> { add(s.condition.saveVar); (s.condition as? Condition.Text)?.let { add(it.saveTextVar) } }
@@ -130,6 +133,12 @@ class PreviewResolver(m: Macro?) : Resolver {
     private val last = m?.let { LastRun.locals.value[it.id] } ?: emptyMap()
     private val decl = LinkedHashMap<String, Value>()
     init {
+        m?.block?.inputs?.forEach { i ->
+            runCatching {
+                if (i.kind == com.danielthemaniel.tapdroid.model.InputKind.TEXT) Value.Str(Expr.template(i.default, this))
+                else Expr.eval(i.default.ifBlank { "0" }, this)
+            }.getOrNull()?.let { decl[i.name] = it }
+        }
         m?.vars?.forEach { d ->
             runCatching { Expr.eval(d.init, this) }.getOrNull()?.let { decl[d.name] = it }
         }
@@ -210,8 +219,9 @@ private fun applyCapture(step: Step, field: String, r: CaptureBus.Result): Step 
 @Composable
 fun EditorScreen(macroId: String) {
     val ctx = LocalContext.current
-    val macros by MacroStore.macros.collectAsState()
+    val macros by MacroStore.all.collectAsState()
     val macro = macros.firstOrNull { it.id == macroId }
+    var editingSpec by remember { mutableStateOf(false) }
     val editingId by EditorUi.editingId.collectAsState()
     val pending by CaptureBus.pending.collectAsState()
     var addTo by remember { mutableStateOf<String?>(null) }
@@ -285,7 +295,7 @@ fun EditorScreen(macroId: String) {
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
             ) else TopAppBar(
-                navigationIcon = { IconButton(onClick = { Nav.go(Screen.Home) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                navigationIcon = { IconButton(onClick = { Nav.editorBack(macroId) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 title = {
                     Text(macro.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { renaming = true })
                 },
@@ -293,7 +303,7 @@ fun EditorScreen(macroId: String) {
                     IconButton(onClick = { renaming = true }) { Icon(Icons.Default.Edit, "Rename") }
                     IconButton(onClick = { Nav.go(Screen.Variables(macroId)) }) { Icon(Icons.Default.List, "Variables") }
                     IconButton(onClick = { Nav.go(Screen.Log(macroId)) }) { Icon(Icons.Default.Info, "Action log") }
-                    IconButton(onClick = { launchButton(ctx, macro) }) { Icon(Icons.Default.PlayArrow, "Show floating button") }
+                    if (!macro.isBlock) IconButton(onClick = { launchButton(ctx, macro) }) { Icon(Icons.Default.PlayArrow, "Show floating button") }
                 },
             )
         },
@@ -310,6 +320,7 @@ fun EditorScreen(macroId: String) {
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 )
             }
+            macro.block?.let { spec -> BlockHeader(spec) { editingSpec = true } }
             if (pending != null && pending?.macroId == macroId) {
                 Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -374,7 +385,9 @@ fun EditorScreen(macroId: String) {
         AddStepSheet(onDismiss = { addTo = null }) { step ->
             addTo = null
             editMacro(macroId) { it.insertInto(key, step) }
-            if (step !is Step.Break && step !is Step.StopMacro) EditorUi.editingId.value = step.id
+            if (step !is Step.Break && step !is Step.StopMacro && step !is Step.Return &&
+                !(step is Step.CallBlock && MacroStore.get(step.blockId)?.block?.let { it.inputs.isEmpty() && it.outputs.isEmpty() } == true)
+            ) EditorUi.editingId.value = step.id
             when {
                 step is Step.Gesture ->
                     startPick(ctx, CaptureBus.Request(macroId, step.id, "gesture", CaptureBus.Kind.GESTURE))
@@ -410,11 +423,15 @@ fun EditorScreen(macroId: String) {
         )
     }
 
+    if (editingSpec) macro.block?.let { spec ->
+        BlockSpecDialog(spec, onDismiss = { editingSpec = false }) { MacroStore.save(macro.copy(block = it)); editingSpec = false }
+    }
+
     if (renaming) {
         var name by remember { mutableStateOf(macro.name) }
         AlertDialog(
             onDismissRequest = { renaming = false },
-            title = { Text("Rename macro") },
+            title = { Text(if (macro.isBlock) "Rename block" else "Rename macro") },
             text = { TextField1("Name", name) { name = it } },
             confirmButton = { TextButton(onClick = { MacroStore.save(macro.copy(name = name.ifBlank { macro.name })); renaming = false }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { renaming = false }) { Text("Cancel") } },
@@ -425,7 +442,8 @@ fun EditorScreen(macroId: String) {
 private fun stepColor(s: Step): Color = when (s) {
     is Step.Group -> Color(0xFF4DB6AC)
     is Step.PasteText -> Color(0xFF90A4AE)
-    is Step.Repeat, is Step.If, is Step.Break, is Step.StopMacro, is Step.GoTo -> Color(0xFFFFB74D)
+    is Step.Repeat, is Step.If, is Step.Break, is Step.StopMacro, is Step.GoTo, is Step.Return -> Color(0xFFFFB74D)
+    is Step.CallBlock -> Color(0xFFF06292)
     is Step.Label -> Color(0xFFFFFFFF)
     is Step.WaitTime, is Step.WaitFor, is Step.ReadText, is Step.CaptureTap -> Color(0xFFBA68C8)
     is Step.SetVar, is Step.RandomPoint, is Step.VarOp, is Step.CompareText -> Color(0xFF9CCC65)
@@ -538,6 +556,7 @@ private fun AddStepSheet(onDismiss: () -> Unit, onPick: (Step) -> Unit) {
             StepChoice("Go to label", "Jump to a label") { Step.GoTo() },
             StepChoice("Break loop", "Leave the current repeat") { Step.Break() },
             StepChoice("Stop macro", "End here") { Step.StopMacro() },
+            StepChoice("Return", "Leave the action block here") { Step.Return() },
         ),
         "Variables" to listOf(
             StepChoice("Variable", "Set, add, list/dict items, clear") { Step.VarOp() },
@@ -552,9 +571,16 @@ private fun AddStepSheet(onDismiss: () -> Unit, onPick: (Step) -> Unit) {
             StepChoice("Vibrate", "Buzz the phone") { Step.Vibrate() },
         ),
     )
+    val blocks by MacroStore.blocks.collectAsState()
+    val allGroups = groups + ("Action blocks" to (
+        blocks.map { b ->
+            val spec = b.block!!
+            StepChoice(b.name, spec.description.ifBlank { "${spec.inputs.size} in, ${spec.outputs.size} out" }) { Step.CallBlock(blockId = b.id) }
+        }.ifEmpty { listOf(StepChoice("Run block", "Make blocks on the Macros page first") { Step.CallBlock() }) }
+    ))
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-            groups.forEach { (g, choices) ->
+            allGroups.forEach { (g, choices) ->
                 SectionLabel(g)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     choices.forEach { c ->

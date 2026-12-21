@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.danielthemaniel.tapdroid.model.BlockSpec
 import com.danielthemaniel.tapdroid.model.Macro
 import com.danielthemaniel.tapdroid.model.MacroStore
 import com.danielthemaniel.tapdroid.model.countAll
@@ -75,6 +76,8 @@ fun HomeScreen() {
     val macros by MacroStore.macros.collectAsState()
     var renaming by remember { mutableStateOf<Macro?>(null) }
     var deleting by remember { mutableStateOf<Macro?>(null) }
+    val blocks by MacroStore.blocks.collectAsState()
+    val showBlocks by Nav.showBlocks.collectAsState()
     val tab by Nav.tab.collectAsState()
     val runState by OverlayService.runState.collectAsState()
 
@@ -113,12 +116,13 @@ fun HomeScreen() {
         floatingActionButton = {
             if (tab == HomeTab.MACROS) ExtendedFloatingActionButton(
                 onClick = {
-                    val m = Macro(name = "Macro ${macros.size + 1}")
+                    val m = if (showBlocks) Macro(name = "Block ${blocks.size + 1}", block = BlockSpec())
+                    else Macro(name = "Macro ${macros.size + 1}")
                     MacroStore.save(m)
-                    Nav.go(Screen.Editor(m.id))
+                    Nav.openEditor(m.id)
                 },
                 icon = { Icon(Icons.Default.Add, null) },
-                text = { Text("New macro") },
+                text = { Text(if (showBlocks) "New block" else "New macro") },
             )
         },
     ) { pad ->
@@ -133,15 +137,41 @@ fun HomeScreen() {
         ) {
             item { UpdateBanner() }
             item { StatusCard() }
-            if (macros.isEmpty()) item {
-                Text(
-                    "No macros yet. Create one, add steps, then press play to get the floating button.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 24.dp),
-                )
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.FilterChip(
+                        selected = !showBlocks, onClick = { Nav.showBlocks.value = false },
+                        label = { Text("Macros (${macros.size})") },
+                    )
+                    androidx.compose.material3.FilterChip(
+                        selected = showBlocks, onClick = { Nav.showBlocks.value = true },
+                        label = { Text("Action blocks (${blocks.size})") },
+                    )
+                }
             }
-            items(macros, key = { it.id }) { m ->
-                MacroCard(m, onRename = { renaming = m }, onDelete = { deleting = m })
+            if (showBlocks) {
+                if (blocks.isEmpty()) item {
+                    Text(
+                        "Action blocks are reusable sets of steps with their own inputs, outputs and variables. " +
+                            "Make one here, then add it to any macro from the Action blocks section of Add step.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 16.dp),
+                    )
+                }
+                items(blocks, key = { it.id }) { b ->
+                    BlockCard(b, onRename = { renaming = b }, onDelete = { deleting = b })
+                }
+            } else {
+                if (macros.isEmpty()) item {
+                    Text(
+                        "No macros yet. Create one, add steps, then press play to get the floating button.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 24.dp),
+                    )
+                }
+                items(macros, key = { it.id }) { m ->
+                    MacroCard(m, onRename = { renaming = m }, onDelete = { deleting = m })
+                }
             }
         }
     }
@@ -150,7 +180,7 @@ fun HomeScreen() {
         var name by remember(m.id) { mutableStateOf(m.name) }
         AlertDialog(
             onDismissRequest = { renaming = null },
-            title = { Text("Rename macro") },
+            title = { Text(if (m.isBlock) "Rename block" else "Rename macro") },
             text = { TextField1("Name", name) { name = it } },
             confirmButton = { TextButton(onClick = { MacroStore.save(m.copy(name = name.ifBlank { m.name })); renaming = null }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
@@ -160,7 +190,14 @@ fun HomeScreen() {
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("Delete \"${m.name}\"?") },
-            text = { Text("This removes the macro and its captured images.") },
+            text = {
+                val users = remember(m.id) { MacroStore.usersOf(m.id) }
+                Text(
+                    if (m.isBlock && users.isNotEmpty())
+                        "Used by ${users.joinToString { "\"${it.name}\"" }}. Their Run block steps will stop with an error until you pick another block."
+                    else "This removes the ${if (m.isBlock) "block" else "macro"} and its captured images."
+                )
+            },
             confirmButton = { TextButton(onClick = { MacroStore.delete(m.id); deleting = null }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
         )
@@ -173,7 +210,7 @@ private fun MacroCard(m: Macro, onRename: () -> Unit, onDelete: () -> Unit) {
     val active by OverlayService.activeMacro.collectAsState()
     var menu by remember { mutableStateOf(false) }
     Card(
-        Modifier.fillMaxWidth().clickable { Nav.go(Screen.Editor(m.id)) },
+        Modifier.fillMaxWidth().clickable { Nav.openEditor(m.id) },
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
         Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {

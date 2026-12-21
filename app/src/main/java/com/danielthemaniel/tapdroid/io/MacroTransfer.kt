@@ -10,6 +10,8 @@ import com.danielthemaniel.tapdroid.model.Macro
 import com.danielthemaniel.tapdroid.model.MacroStore
 import com.danielthemaniel.tapdroid.model.allImageFiles
 import com.danielthemaniel.tapdroid.model.newId
+import com.danielthemaniel.tapdroid.model.updateStep
+import com.danielthemaniel.tapdroid.model.walk
 import kotlinx.serialization.Serializable
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
@@ -107,7 +109,7 @@ object MacroTransfer {
      * and a clashing name gets " (imported)". Images are copied, renamed if a different file has that name.
      */
     fun import(p: Preview, macroIds: Set<String>, importGlobals: Boolean, overwriteGlobals: Boolean): Result {
-        val existing = MacroStore.macros.value
+        val existing = MacroStore.all.value
         val names = existing.map { it.name }.toMutableSet()
         val ids = existing.map { it.id }.toMutableSet()
         val chosen = p.bundle.macros.filter { it.id in macroIds }
@@ -126,14 +128,20 @@ object MacroTransfer {
             if (!target.exists()) { target.writeBytes(bytes); imageCount++ }
         }
 
+        // New ids first, so Run block steps can be pointed at the imported copies of their blocks.
+        val idMap = HashMap<String, String>()
+        for (m in chosen) {
+            val id = if (m.id in ids) newId() else m.id
+            idMap[m.id] = id
+            ids += id
+        }
         var renamed = 0
         for (m in chosen) {
             var src = MacroStore.json.encodeToString(Macro.serializer(), m)
             for ((old, new) in rename) src = src.replace("\"$old\"", "\"$new\"")
             var copy = MacroStore.json.decodeFromString(Macro.serializer(), src)
-            if (copy.id in ids) copy = copy.copy(id = newId())
+            copy = copy.copy(id = idMap.getValue(m.id), steps = copy.steps.remapBlocks(idMap))
             if (copy.name in names) { copy = copy.copy(name = copy.name + " (imported)"); renamed++ }
-            ids += copy.id
             names += copy.name
             MacroStore.save(copy)
         }
@@ -149,4 +157,14 @@ object MacroTransfer {
         }
         return Result(chosen.size, globalCount, imageCount, renamed)
     }
+}
+
+/** Points Run block steps at new block ids (inside containers too). */
+internal fun List<com.danielthemaniel.tapdroid.model.Step>.remapBlocks(idMap: Map<String, String>): List<com.danielthemaniel.tapdroid.model.Step> {
+    var out = this
+    for (s in walk().filterIsInstance<com.danielthemaniel.tapdroid.model.Step.CallBlock>().toList()) {
+        val new = idMap[s.blockId] ?: continue
+        if (new != s.blockId) out = out.updateStep(s.id) { (it as com.danielthemaniel.tapdroid.model.Step.CallBlock).copy(blockId = new) }
+    }
+    return out
 }

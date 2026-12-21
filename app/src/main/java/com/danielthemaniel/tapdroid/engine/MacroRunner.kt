@@ -22,7 +22,9 @@ import com.danielthemaniel.tapdroid.expr.Scope
 import com.danielthemaniel.tapdroid.expr.Value
 import com.danielthemaniel.tapdroid.expr.VarRef
 import com.danielthemaniel.tapdroid.model.Condition
+import com.danielthemaniel.tapdroid.model.InputKind
 import com.danielthemaniel.tapdroid.model.Macro
+import com.danielthemaniel.tapdroid.model.MacroStore
 import com.danielthemaniel.tapdroid.model.OnTimeout
 import com.danielthemaniel.tapdroid.model.Pt
 import com.danielthemaniel.tapdroid.model.Settings
@@ -58,6 +60,7 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
     private class BreakSignal : Exception()
     private class GotoSignal(val label: String) : Exception()
     private class StepError(msg: String) : Exception(msg)
+    private class ReturnSignal : Exception()
 
     private val _status = MutableStateFlow<Status>(Status.Idle)
     val status: StateFlow<Status> = _status
@@ -66,7 +69,11 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
     private var job: Job? = null
     @Volatile private var gen = 0
     private var lastLabel = ""
+    /** Variables in effect now: the macro's, or the running action block's own. */
     private var vars = Scope()
+    /** The macro's own variables (what the variables screen shows). */
+    private var rootVars = Scope()
+    private var blockDepth = 0
     private var macroId = ""
     private var lastPublish = 0L
 
@@ -97,6 +104,8 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
         }
         val runScope = Scope()
         vars = runScope
+        rootVars = runScope
+        blockDepth = 0
         job = scope.launch(Dispatchers.Default) {
             try {
                 for (d in macro.vars) {
@@ -127,6 +136,8 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                 end(Status.Ended(e.message ?: "Stopped", false))
             } catch (e: BreakSignal) {
                 end(Status.Ended("Finished (break outside a repeat)", false))
+            } catch (e: ReturnSignal) {
+                end(Status.Ended("Finished (return)", false))
             } catch (e: CancellationException) {
                 end(Status.Ended("Stopped", false))
             } catch (e: Throwable) {
@@ -171,7 +182,7 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
         val now = SystemClock.uptimeMillis()
         if (force || now - lastPublish > 300) {
             lastPublish = now
-            LastRun.publish(macroId, vars.locals)
+            LastRun.publish(macroId, rootVars.locals)
         }
     }
 
@@ -342,6 +353,67 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
         }
     }
 
+    /**
+     * Runs an action block with its own local variables. Inputs are worked out here (in the caller's
+     * variables) and become the block's locals; afterwards its outputs are copied to the caller's variables.
+     * Globals ($$) are shared. Labels inside a block are only reachable from inside it.
+     */
+    private suspend fun callBlock(step: Step.CallBlock, touch: TouchInjector, num: String) {
+        val block = MacroStore.get(step.blockId)?.takeIf { it.isBlock }
+            ?: throw StepError("Step $num: the action block it runs was deleted")
+        val spec = block.block!!
+        if (blockDepth >= 32) throw StepError("Step $num: blocks nested more than 32 deep (a block running itself forever?)")
+
+        val inner = Scope()
+        for (inp in spec.inputs) {
+            if (inp.name.isBlank()) continue
+            val given = step.args[inp.name].orEmpty()
+            val (src, from) = if (given.isNotBlank()) given to vars else inp.default to inner
+            inner.locals[inp.name] = try {
+                when {
+                    src.isBlank() -> if (inp.kind == InputKind.TEXT) Value.Str("") else Value.Num(0.0)
+                    inp.kind == InputKind.TEXT -> Value.Str(Expr.template(src, from))
+                    else -> Expr.eval(src, from)
+                }
+            } catch (e: ExprException) {
+                throw StepError("Step $num (${block.name}), input ${inp.name}: ${e.message}")
+            }
+        }
+        for (d in block.vars) {
+            if (d.name.isBlank() || d.name in inner.locals) continue
+            inner.locals[d.name] = try { Expr.eval(d.init, inner) } catch (e: ExprException) {
+                throw StepError("${block.name}, local \$${d.name}: ${e.message}")
+            }
+        }
+        RunLog.add(RunLog.Kind.INFO, "Block \"${block.name}\" in: " +
+            spec.inputs.joinToString { "${it.name} = ${inner.locals[it.name]?.literal()?.take(60)}" }.ifBlank { "(none)" })
+
+        val outer = vars
+        vars = inner
+        blockDepth++
+        try {
+            runList(block.steps, touch, "$num>")
+        } catch (_: ReturnSignal) {
+        } catch (_: BreakSignal) {
+            // A Break outside any repeat in the block just leaves the block.
+        } catch (g: GotoSignal) {
+            throw StepError("${block.name}: label \"${g.label}\" not found in the block")
+        } finally {
+            blockDepth--
+            vars = outer
+            LastRun.publish(block.id, inner.locals)
+        }
+        val outLog = ArrayList<String>()
+        for (o in spec.outputs) {
+            val target = step.outs[o.name].orEmpty()
+            if (o.name.isBlank() || target.isBlank()) continue
+            val v = inner.locals[o.name] ?: Value.Str("")
+            save(target, v)
+            outLog += "${varSource(target)} = ${v.literal().take(60)}"
+        }
+        RunLog.add(RunLog.Kind.INFO, "Block \"${block.name}\" done" + if (outLog.isEmpty()) "" else ": " + outLog.joinToString())
+    }
+
     private suspend fun exec(step: Step, touch: TouchInjector, num: String, enter: String?) {
         when (step) {
             is Step.Group -> runList(step.children, touch, "$num.", enter)
@@ -470,6 +542,8 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
             is Step.Vibrate -> vibrate(ctx, long(step.ms))
             is Step.Break -> throw BreakSignal()
             is Step.StopMacro -> throw StopSignal("Stopped by step $num")
+            is Step.Return -> throw ReturnSignal()
+            is Step.CallBlock -> callBlock(step, touch, num)
         }
     }
 

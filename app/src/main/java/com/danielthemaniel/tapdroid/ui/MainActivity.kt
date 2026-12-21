@@ -29,7 +29,22 @@ object Nav {
     val screen = MutableStateFlow<Screen>(Screen.Home)
     /** Which page of the home screen is showing; kept when coming back from other screens. */
     val tab = MutableStateFlow(HomeTab.MACROS)
+    /** The Macros page lists action blocks instead of macros. */
+    val showBlocks = MutableStateFlow(false)
     fun go(s: Screen) { screen.value = s }
+
+    /** Editor to return to from an editor (opening a block from a macro's step); absent = home. */
+    private val editorParent = HashMap<String, String>()
+
+    fun openEditor(id: String, from: String? = null) {
+        if (from != null && from != id) editorParent[id] = from else editorParent.remove(id)
+        go(Screen.Editor(id))
+    }
+
+    fun editorBack(id: String) {
+        val p = editorParent.remove(id)
+        if (p != null && com.danielthemaniel.tapdroid.model.MacroStore.get(p) != null) go(Screen.Editor(p)) else go(Screen.Home)
+    }
 }
 
 /** Bumped on resume so permission cards recheck. */
@@ -56,7 +71,7 @@ class MainActivity : ComponentActivity() {
                             HomeScreen()
                         }
                         is Screen.Editor -> {
-                            BackHandler { Nav.go(Screen.Home) }
+                            BackHandler { Nav.editorBack(s.macroId) }
                             EditorScreen(s.macroId)
                         }
                         is Screen.Variables -> {

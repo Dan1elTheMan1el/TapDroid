@@ -224,7 +224,9 @@ fun StepEditorDialog(macroId: String, step: Step, fctx: FormulaContext, labels: 
                         is Step.Notify -> DynTextField("Text", step.text, singleLine = false) { update(step.copy(text = it)) }
                         is Step.Vibrate -> DynField("Duration (ms)", step.ms) { update(step.copy(ms = it)) }
                         is Step.Break -> Hint("Exits the innermost Repeat block and continues after it.")
-                        is Step.StopMacro -> Hint("Ends the macro when reached.")
+                        is Step.StopMacro -> Hint("Ends the macro when reached, also from inside an action block.")
+                        is Step.CallBlock -> CallBlockEditor(macroId, step, update)
+                        is Step.Return -> Hint("Leaves the action block here; its outputs are taken from its variables as they are now. Used in a macro, it ends the macro.")
                     }
                 }
             }

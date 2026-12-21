@@ -2,6 +2,12 @@
 
 Versions up to 0.5.1 were released as **Tapline** (package `com.tapline`).
 
+## 0.10.0
+- Action blocks: reusable sets of steps with named inputs, their own local variables, and any number of outputs (or none). Make them under Macros > Action blocks.
+- New "Run block" step (Add step > Action blocks): fill in each input with a value, formula or text, and choose which variable each output goes to.
+- New "Return" step leaves a block early.
+- Exporting a macro also exports the blocks it uses; importing keeps the links to them.
+
 ## 0.9.0
 - The app now has two pages: Macros (your list) and Running (virtual display, run controls and a live action log).
 - Run, pause and stop macros from the Running page; the floating button follows along.
