@@ -68,6 +68,14 @@ fun SettingsScreen() {
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             SectionLabel("Virtual display")
+            Text("Window hide button (yellow)", modifier = Modifier.padding(top = 8.dp))
+            ChipRow(listOf(true, false), s.hideToBubble, { if (it) "Minimize to bubble" else "Hide completely" }) { v ->
+                set { it.copy(hideToBubble = v) }
+            }
+            Text(
+                "Either way the app keeps running and macros keep running in it. Bring a hidden window back from TapDroid or the notification.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             SliderRow("Pause after a screen match", s.virtualSettleMs.toFloat(), 0f..1000f, format = { "${it.roundToInt()} ms" }) { v ->
                 set { it.copy(virtualSettleMs = (v / 25).roundToInt() * 25) }
             }

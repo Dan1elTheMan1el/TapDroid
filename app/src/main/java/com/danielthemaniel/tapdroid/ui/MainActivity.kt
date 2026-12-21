@@ -23,8 +23,12 @@ sealed class Screen {
     data class Log(val macroId: String?) : Screen()
 }
 
+enum class HomeTab { MACROS, RUNNING }
+
 object Nav {
     val screen = MutableStateFlow<Screen>(Screen.Home)
+    /** Which page of the home screen is showing; kept when coming back from other screens. */
+    val tab = MutableStateFlow(HomeTab.MACROS)
     fun go(s: Screen) { screen.value = s }
 }
 
@@ -46,7 +50,11 @@ class MainActivity : ComponentActivity() {
                     UpdateDialogHost()
                     val screen by Nav.screen.collectAsState()
                     when (val s = screen) {
-                        is Screen.Home -> HomeScreen()
+                        is Screen.Home -> {
+                            val tab by Nav.tab.collectAsState()
+                            BackHandler(enabled = tab != HomeTab.MACROS) { Nav.tab.value = HomeTab.MACROS }
+                            HomeScreen()
+                        }
                         is Screen.Editor -> {
                             BackHandler { Nav.go(Screen.Home) }
                             EditorScreen(s.macroId)

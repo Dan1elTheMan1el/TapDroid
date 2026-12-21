@@ -30,6 +30,8 @@ data class AppSettings(
     val virtualSettleMs: Int = 200,
     /** Window opacity in ghost mode (max 0.8: Android blocks touches through more opaque overlays). */
     val ghostOpacity: Float = 0.4f,
+    /** The window's hide button minimizes it to a small bubble (true) or hides it completely (false). */
+    val hideToBubble: Boolean = true,
 )
 
 object Settings {
@@ -55,6 +57,7 @@ object Settings {
             autoUpdateCheck = prefs.getBoolean("autoUpdate", d.autoUpdateCheck),
             virtualSettleMs = prefs.getInt("vSettle", d.virtualSettleMs),
             ghostOpacity = prefs.getFloat("ghostAlpha", d.ghostOpacity),
+            hideToBubble = prefs.getBoolean("hideBubble", d.hideToBubble),
         )
     }
 
@@ -78,6 +81,7 @@ object Settings {
             .putBoolean("autoUpdate", s.autoUpdateCheck)
             .putInt("vSettle", s.virtualSettleMs)
             .putFloat("ghostAlpha", s.ghostOpacity)
+            .putBoolean("hideBubble", s.hideToBubble)
             .apply()
     }
 

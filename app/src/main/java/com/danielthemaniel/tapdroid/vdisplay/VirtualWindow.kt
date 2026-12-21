@@ -189,9 +189,10 @@ class VirtualWindow(
             add(HeaderIcon.Kind.DONE) { VirtualScreen.finishRecording() }
             statusText = null; playIcon = null
         } else {
-            // Like macOS: red closes the window (the app keeps running), yellow minimizes, green goes full screen.
-            add(HeaderIcon.Kind.CLOSE) { VirtualScreen.mode.value = VirtualScreen.Mode.HIDDEN }
-            add(HeaderIcon.Kind.MINIMIZE) { VirtualScreen.mode.value = VirtualScreen.Mode.BUBBLE }
+            // Yellow hides the window (to a bubble or completely, per Settings; the app keeps running), green goes full screen.
+            add(HeaderIcon.Kind.MINIMIZE) {
+                VirtualScreen.mode.value = if (Settings.value.hideToBubble) VirtualScreen.Mode.BUBBLE else VirtualScreen.Mode.HIDDEN
+            }
             add(HeaderIcon.Kind.EXPAND) { onOpenNormally() }
             bar.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
             statusText = null

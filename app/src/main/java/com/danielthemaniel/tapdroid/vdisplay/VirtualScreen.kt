@@ -60,6 +60,8 @@ object VirtualScreen {
     private var drawHandler: Handler? = null
     private val drawQueued = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var preview: SurfaceHolder? = null
+    /** Second picture inside the TapDroid app (shown while the floating window isn't). */
+    @Volatile private var appPreview: SurfaceHolder? = null
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val inputExec = Executors.newSingleThreadExecutor()
 
@@ -147,7 +149,7 @@ object VirtualScreen {
 
     /** Local cleanup, also used when the shell service dies (which removes the display). */
     fun cleanup() {
-        preview = null
+        preview = null; appPreview = null
         synchronized(lock) {
             latest = null
             refs.keys.toList().forEach { runCatching { it.close() } }
@@ -182,7 +184,7 @@ object VirtualScreen {
             retain(img)
             if (old != null) release(old)
         }
-        if (preview != null) requestDraw()
+        if (preview != null || appPreview != null) requestDraw()
     }
 
     private fun requestDraw() {
@@ -195,20 +197,34 @@ object VirtualScreen {
     }
 
     private fun draw(img: Image) {
-        val holder = preview ?: return
+        val targets = listOfNotNull(preview, appPreview)
+        if (targets.isEmpty()) return
         val hb = try { img.hardwareBuffer } catch (_: Exception) { null } ?: return
         try {
             val bmp = Bitmap.wrapHardwareBuffer(hb, ColorSpace.get(ColorSpace.Named.SRGB)) ?: return
+            for (holder in targets) drawTo(holder, bmp)
+        } catch (_: Exception) {
+        } finally {
+            hb.close()
+        }
+    }
+
+    private fun drawTo(holder: SurfaceHolder, bmp: Bitmap) {
+        try {
             val c = holder.lockHardwareCanvas() ?: return
             try {
                 c.drawBitmap(bmp, null, Rect(0, 0, c.width, c.height), paint)
             } finally {
                 holder.unlockCanvasAndPost(c)
             }
-        } catch (_: Exception) {
-        } finally {
-            hb.close()
-        }
+        } catch (_: Exception) {}
+    }
+
+    /** The in-app preview's surface (null when it's gone). Only clears if [holder] is still the current one. */
+    fun setAppPreview(holder: SurfaceHolder?, clearing: SurfaceHolder? = null) {
+        if (holder == null && clearing != null && appPreview !== clearing) return
+        appPreview = holder
+        if (holder != null) requestDraw()
     }
 
     /** The window's SurfaceView surface (null when not shown). */

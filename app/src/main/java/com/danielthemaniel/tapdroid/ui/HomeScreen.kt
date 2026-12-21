@@ -31,6 +31,10 @@ import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -71,20 +75,43 @@ fun HomeScreen() {
     val macros by MacroStore.macros.collectAsState()
     var renaming by remember { mutableStateOf<Macro?>(null) }
     var deleting by remember { mutableStateOf<Macro?>(null) }
+    val tab by Nav.tab.collectAsState()
+    val runState by OverlayService.runState.collectAsState()
 
     Scaffold(
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = tab == HomeTab.MACROS,
+                    onClick = { Nav.tab.value = HomeTab.MACROS },
+                    icon = { Icon(Icons.Default.List, null) },
+                    label = { Text("Macros") },
+                )
+                NavigationBarItem(
+                    selected = tab == HomeTab.RUNNING,
+                    onClick = { Nav.tab.value = HomeTab.RUNNING },
+                    icon = {
+                        BadgedBox(badge = { if (runState is com.danielthemaniel.tapdroid.engine.MacroRunner.Status.Running) Badge() }) {
+                            Icon(Icons.Default.PlayArrow, null)
+                        }
+                    },
+                    label = { Text("Running") },
+                )
+            }
+        },
         topBar = {
             TopAppBar(
-                title = { Text("TapDroid") },
+                title = { Text(if (tab == HomeTab.MACROS) "TapDroid" else "Running") },
                 actions = {
-                    IconButton(onClick = { Nav.go(Screen.Variables(null)) }) { Icon(Icons.Default.List, "Global variables") }
+                    if (tab == HomeTab.RUNNING) TextButton(onClick = { Nav.go(Screen.Log(null)) }) { Text("Full log") }
+                    IconButton(onClick = { Nav.go(Screen.Variables(null)) }) { Text("\$\$", style = MaterialTheme.typography.titleMedium) }
                     IconButton(onClick = { Nav.go(Screen.Settings) }) { Icon(Icons.Default.Settings, "Settings") }
                     TransferMenu()
                 },
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            if (tab == HomeTab.MACROS) ExtendedFloatingActionButton(
                 onClick = {
                     val m = Macro(name = "Macro ${macros.size + 1}")
                     MacroStore.save(m)
@@ -95,6 +122,10 @@ fun HomeScreen() {
             )
         },
     ) { pad ->
+        if (tab == HomeTab.RUNNING) {
+            RunningPage(Modifier.fillMaxSize().padding(pad))
+            return@Scaffold
+        }
         LazyColumn(
             Modifier.fillMaxSize().padding(pad),
             contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
@@ -102,7 +133,6 @@ fun HomeScreen() {
         ) {
             item { UpdateBanner() }
             item { StatusCard() }
-            item { VirtualDisplayCard() }
             if (macros.isEmpty()) item {
                 Text(
                     "No macros yet. Create one, add steps, then press play to get the floating button.",

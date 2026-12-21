@@ -2,6 +2,13 @@
 
 Versions up to 0.5.1 were released as **Tapline** (package `com.tapline`).
 
+## 0.9.0
+- The app now has two pages: Macros (your list) and Running (virtual display, run controls and a live action log).
+- Run, pause and stop macros from the Running page; the floating button follows along.
+- While the floating window is hidden or minimized, the Running page shows a live, touchable preview of the virtual display.
+- The window header's red button is gone: yellow hides the window, either to a bubble or completely (Settings > Virtual display).
+- Notification fixes: the service notification no longer gets stuck after everything is closed, shows Pause/Resume/Stop only while a macro runs, and "Close all" closes the virtual display too. Leftover "tap to capture" prompts are cleared.
+
 ## 0.8.4
 - The floating window has a small bar underneath showing the running step; the header keeps just the buttons.
 

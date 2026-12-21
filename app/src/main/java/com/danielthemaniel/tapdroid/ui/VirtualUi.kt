@@ -58,11 +58,20 @@ fun VirtualDisplayCard() {
             } else {
                 Text(
                     "Running: ${info.appLabel ?: "no app"}  |  ${info.width}x${info.height}, display ${info.displayId}" +
-                        if (mode == VirtualScreen.Mode.HIDDEN) "  |  hidden" else "",
+                        when (mode) { VirtualScreen.Mode.HIDDEN -> "  |  hidden"; VirtualScreen.Mode.BUBBLE -> "  |  minimized"; else -> "" },
                     style = MaterialTheme.typography.bodySmall,
                 )
+                // While the floating window is hidden or minimized, the picture lives here instead.
+                if (mode != VirtualScreen.Mode.WINDOW) {
+                    var showPreview by remember { mutableStateOf(prefs.getBoolean("appPreview", true)) }
+                    if (showPreview) VirtualPreview(info, 240.dp)
+                    TextButton(
+                        onClick = { showPreview = !showPreview; prefs.edit().putBoolean("appPreview", showPreview).apply() },
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) { Text(if (showPreview) "Hide preview" else "Show live preview") }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (mode != VirtualScreen.Mode.WINDOW) FilledTonalButton(onClick = { OverlayService.startVirtualShow(ctx) }) { Text("Show") }
+                    if (mode != VirtualScreen.Mode.WINDOW) FilledTonalButton(onClick = { OverlayService.startVirtualShow(ctx) }) { Text("Float") }
                     else OutlinedButton(onClick = { VirtualScreen.mode.value = VirtualScreen.Mode.HIDDEN }) { Text("Hide") }
                     OutlinedButton(onClick = { picking = true }) { Text("Open app") }
                     OutlinedButton(onClick = { OverlayService.stopVirtual(ctx) }) { Text("Stop") }

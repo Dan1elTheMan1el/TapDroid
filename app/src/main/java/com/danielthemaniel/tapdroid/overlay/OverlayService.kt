@@ -56,6 +56,8 @@ class OverlayService : Service() {
         const val ACTION_VD_STOP = "vd_stop"
         const val ACTION_VD_SHOW = "vd_show"
         const val ACTION_VD_RECORD = "vd_record"
+        const val ACTION_RUN = "run"
+        const val ACTION_PLAY_PAUSE = "play_pause"
         const val EXTRA_PACKAGE = "pkg"
         const val EXTRA_RESTART = "restart"
         const val EXTRA_MACRO = "macro"
@@ -63,6 +65,21 @@ class OverlayService : Service() {
 
         /** Macro the floating button is attached to, or null when the button is not shown. */
         val activeMacro = MutableStateFlow<String?>(null)
+        /** The service's run state, for the app's Running page. */
+        val runState = MutableStateFlow<MacroRunner.Status>(MacroRunner.Status.Idle)
+
+        /** Attaches the floating button to [macroId] and starts it right away. */
+        fun run(ctx: Context, macroId: String) {
+            ctx.startForegroundService(Intent(ctx, OverlayService::class.java).setAction(ACTION_RUN).putExtra(EXTRA_MACRO, macroId))
+        }
+
+        fun playPause(ctx: Context) {
+            ctx.startService(Intent(ctx, OverlayService::class.java).setAction(ACTION_PLAY_PAUSE))
+        }
+
+        fun stopMacro(ctx: Context) {
+            ctx.startService(Intent(ctx, OverlayService::class.java).setAction(ACTION_STOP_MACRO))
+        }
 
         fun show(ctx: Context, macroId: String) {
             ctx.startForegroundService(Intent(ctx, OverlayService::class.java).setAction(ACTION_SHOW).putExtra(EXTRA_MACRO, macroId))
@@ -172,7 +189,20 @@ class OverlayService : Service() {
             Toast.makeText(this, "Allow TapDroid to display over other apps first", Toast.LENGTH_LONG).show()
             stopSelf(); return START_NOT_STICKY
         }
+        // A new command revives a service that was about to stop, and every startForegroundService needs this call.
+        stopping = false
+        ServiceCompat.startForeground(this, NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         when (intent?.action) {
+            ACTION_RUN -> {
+                val id = intent.getStringExtra(EXTRA_MACRO)
+                if (id != macroId) runner.stop()
+                macroId = id
+                activeMacro.value = id
+                showButton()
+                refreshHeader()
+                if (!runner.isActive) startMacro()
+            }
+            ACTION_PLAY_PAUSE -> if (macroId != null) perform(ButtonAction.PLAY_PAUSE)
             ACTION_SHOW -> {
                 val id = intent.getStringExtra(EXTRA_MACRO)
                 if (id != macroId) runner.stop()
@@ -185,7 +215,11 @@ class OverlayService : Service() {
             ACTION_RECORD -> showRecorder()
             ACTION_STOP_MACRO -> runner.stop()
             ACTION_CLOSE -> { closeButton(); stopIfIdle() }
-            ACTION_QUIT -> stopSelf()
+            ACTION_QUIT -> {
+                closeButton()
+                removeRecorder(deliverCancel = true)
+                scope.launch { VirtualScreen.stop(); stopIfIdle() }
+            }
             ACTION_VD_START -> {
                 val pkg = intent.getStringExtra(EXTRA_PACKAGE)
                 val restart = intent.getBooleanExtra(EXTRA_RESTART, false)
@@ -213,6 +247,7 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        stopping = true
         if (::vwindow.isInitialized) vwindow.detach()
         if (VirtualScreen.isRunning) {
             try { Shell.service?.releaseVirtualDisplay() } catch (_: Throwable) {}
@@ -222,7 +257,10 @@ class OverlayService : Service() {
         removeButton()
         removeRecorder(deliverCancel = true)
         activeMacro.value = null
+        runState.value = MacroRunner.Status.Idle
         scope.cancel()
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        getSystemService(android.app.NotificationManager::class.java).cancel(NOTIF_ID)
         super.onDestroy()
     }
 
@@ -233,10 +271,18 @@ class OverlayService : Service() {
         val stop = PendingIntent.getService(this, 1, Intent(this, OverlayService::class.java).setAction(ACTION_STOP_MACRO), PendingIntent.FLAG_IMMUTABLE)
         val close = PendingIntent.getService(this, 2, Intent(this, OverlayService::class.java).setAction(ACTION_QUIT), PendingIntent.FLAG_IMMUTABLE)
         val showVd = PendingIntent.getService(this, 3, Intent(this, OverlayService::class.java).setAction(ACTION_VD_SHOW), PendingIntent.FLAG_IMMUTABLE)
+        val playPause = PendingIntent.getService(this, 4, Intent(this, OverlayService::class.java).setAction(ACTION_PLAY_PAUSE), PendingIntent.FLAG_IMMUTABLE)
         val name = macroId?.let { MacroStore.get(it)?.name }
         val vd = VirtualScreen.info.value
+        val st = runState.value
+        val running = st is MacroRunner.Status.Running
         val text = listOfNotNull(
-            if (buttonRoot != null) "Floating button is active" else null,
+            when {
+                st is MacroRunner.Status.Running && st.paused -> "Paused"
+                running -> "Macro running"
+                buttonRoot != null -> "Floating button ready"
+                else -> null
+            },
             vd?.let { "Virtual display: ${it.appLabel ?: "running"}" },
         ).joinToString(" | ").ifEmpty { "Running" }
         return NotificationCompat.Builder(this, TapDroidApp.CH_OVERLAY)
@@ -245,13 +291,23 @@ class OverlayService : Service() {
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
-            .apply { if (buttonRoot != null) addAction(0, "Stop macro", stop) }
+            .setOnlyAlertOnce(true)
+            .apply {
+                if (running) {
+                    addAction(0, if ((st as MacroRunner.Status.Running).paused) "Resume" else "Pause", playPause)
+                    addAction(0, "Stop macro", stop)
+                }
+            }
             .apply { if (vd != null) addAction(0, "Show screen", showVd) }
             .addAction(0, "Close all", close)
             .build()
     }
 
+    /** Set once the service is shutting down, so nothing re-posts its notification afterwards (it would stay stuck). */
+    private var stopping = false
+
     private fun refreshNotification() {
+        if (stopping) return
         getSystemService(android.app.NotificationManager::class.java).notify(NOTIF_ID, buildNotification())
     }
 
@@ -415,6 +471,12 @@ class OverlayService : Service() {
     }
 
     private fun onStatus(s: MacroRunner.Status) {
+        val before = runState.value
+        runState.value = s
+        // Only on state changes (start, pause, end), not every step, so the notification isn't spammed.
+        val changed = before.javaClass != s.javaClass ||
+            (before is MacroRunner.Status.Running && s is MacroRunner.Status.Running && before.paused != s.paused)
+        if (changed) refreshNotification()
         statusClearJob?.cancel()
         runStatus = when (s) {
             is MacroRunner.Status.Idle -> VirtualWindow.RunUi(false, false, "")
@@ -525,6 +587,12 @@ class OverlayService : Service() {
     }
 
     private fun stopIfIdle() {
-        if (buttonRoot == null && recRoot == null && !VirtualScreen.isRunning) stopSelf()
+        if (buttonRoot == null && recRoot == null && !VirtualScreen.isRunning) {
+            stopping = true
+            runner.stop()
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            getSystemService(android.app.NotificationManager::class.java).cancel(NOTIF_ID)
+            stopSelf()
+        }
     }
 }

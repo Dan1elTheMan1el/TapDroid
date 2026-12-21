@@ -34,7 +34,11 @@ object CaptureBus {
     val pending = MutableStateFlow<Request?>(null)
     val result = MutableStateFlow<Pair<Request, Result>?>(null)
 
+    private var appCtx: Context? = null
+
     fun deliver(r: Result) {
+        // Whatever ends the request, its "tap to capture" prompt (ongoing) mustn't stay behind.
+        appCtx?.let { cancelNotification(it) }
         val req = pending.value ?: return
         pending.value = null
         result.value = req to r
@@ -44,6 +48,7 @@ object CaptureBus {
 
     /** Posts the "tap to capture" notification. */
     fun requestScreenPick(ctx: Context, req: Request) {
+        appCtx = ctx.applicationContext
         pending.value = req
         val intent = Intent(ctx, CaptureActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

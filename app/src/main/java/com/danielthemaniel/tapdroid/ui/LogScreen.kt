@@ -92,23 +92,29 @@ fun LogScreen(back: Screen) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
-            LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 32.dp)) {
-                itemsIndexed(entries) { i, e ->
-                    val gap = if (i > 0) e.t - entries[i - 1].t else 0
-                    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                        Column(Modifier.width(64.dp)) {
-                            Text("%.2fs".format(e.t / 1000.0), fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                            if (gap > 0) Text("+${gap}ms", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Text(
-                            e.text,
-                            color = kindColor(e.kind),
-                            fontFamily = if (e.kind == RunLog.Kind.STEP) FontFamily.Default else FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+            LogEntries(entries, listState, Modifier.fillMaxSize())
+        }
+    }
+}
+
+/** The timed list of log entries (shared by the log screen and the Running page). */
+@Composable
+fun LogEntries(entries: List<RunLog.Entry>, listState: androidx.compose.foundation.lazy.LazyListState, modifier: Modifier = Modifier) {
+    LazyColumn(state = listState, modifier = modifier, contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 32.dp)) {
+        itemsIndexed(entries) { i, e ->
+            val gap = if (i > 0) e.t - entries[i - 1].t else 0
+            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                Column(Modifier.width(64.dp)) {
+                    Text("%.2fs".format(e.t / 1000.0), fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                    if (gap > 0) Text("+${gap}ms", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                Text(
+                    e.text,
+                    color = kindColor(e.kind),
+                    fontFamily = if (e.kind == RunLog.Kind.STEP) FontFamily.Default else FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }
