@@ -38,7 +38,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -67,6 +70,8 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
 
     private val paused = MutableStateFlow(false)
     private var job: Job? = null
+    /** The most recent run, kept after stop() so the next one can wait for it to really end. */
+    private var lastJob: Job? = null
     @Volatile private var gen = 0
     private var lastLabel = ""
     /** Variables in effect now: the macro's, or the running action block's own. */
@@ -94,20 +99,25 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
 
     fun start(macro: Macro) {
         stop()
+        val previous = lastJob
         paused.value = false
-        macroId = macro.id
         val g = ++gen
         fun end(s: Status) {
+            // A replaced run still closes its own log (the new one only begins after it's done).
+            if (s is Status.Ended) RunLog.end(s.message, s.error)
             if (g != gen) return
             _status.value = s
-            if (s is Status.Ended) RunLog.end(s.message, s.error)
         }
         val runScope = Scope()
-        vars = runScope
-        rootVars = runScope
-        blockDepth = 0
         job = scope.launch(Dispatchers.Default) {
             try {
+                // Let a run that was just stopped finish what it was in the middle of, so two never overlap.
+                withContext(NonCancellable) { previous?.join() }
+                currentCoroutineContext().ensureActive()
+                macroId = macro.id
+                vars = runScope
+                rootVars = runScope
+                blockDepth = 0
                 for (d in macro.vars) {
                     if (d.name.isBlank()) continue
                     runScope.locals[d.name] = try {
@@ -159,6 +169,7 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                 if (g == gen) LastRun.publish(macro.id, runScope.locals)
             }
         }
+        lastJob = job
     }
 
     /**
@@ -201,6 +212,8 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
 
     private suspend fun checkpoint() {
         if (paused.value) paused.first { !it }
+        // Without this a stopped run could still begin its next step when nothing in between suspends.
+        currentCoroutineContext().ensureActive()
     }
 
     private suspend fun sleep(ms: Long) {
@@ -430,7 +443,7 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
     private suspend fun exec(step: Step, touch: TouchInjector, num: String, enter: String?) {
         when (step) {
             is Step.Group -> runList(step.children, touch, "$num.", enter)
-            is Step.PasteText -> pasteText(step)
+            is Step.PasteText -> pasteText(step, num)
             is Step.Repeat -> {
                 val total = int(step.count)
                 var i = 0
@@ -613,16 +626,49 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
         else svc.injectKeyOn(displayId, KeyEvent.KEYCODE_PASTE, 0)
     }
 
-    private suspend fun pasteText(s: Step.PasteText) {
+    /** One try at Set field text. Null = done, otherwise why not. */
+    private suspend fun trySetField(t: String, append: Boolean): String? {
+        val a11y = com.danielthemaniel.tapdroid.overlay.TextAccessibilityService.instance
+            ?: return "The \"TapDroid text fill\" accessibility service isn't running"
+        return withContext(Dispatchers.Main) { a11y.setText(t, append, displayId) }
+    }
+
+    private suspend fun setFieldText(s: Step.PasteText, t: String, num: String) {
+        // Retrying can't help when it was never turned on.
+        if (!com.danielthemaniel.tapdroid.overlay.TextAccessibilityService.isEnabled(ctx)) {
+            throw StepError("Turn on \"TapDroid text fill\" in Accessibility settings for Set field text")
+        }
+        val every = if (s.retry) long(s.retryMs).coerceAtLeast(50) else 0L
+        val limit = if (s.retry) long(s.timeoutMs) else 0L
+        val start = SystemClock.uptimeMillis()
+        var tries = 0
+        var lastErr = ""
+        while (true) {
+            checkpoint()
+            tries++
+            val err = trySetField(t, s.append)
+            val took = SystemClock.uptimeMillis() - start
+            if (err == null) {
+                RunLog.add(RunLog.Kind.INFO, "Text set" + if (tries > 1) " on try $tries, after ${took}ms" else "")
+                return
+            }
+            if (!s.retry) throw StepError("Step $num: $err")
+            if (err != lastErr) RunLog.add(RunLog.Kind.WAIT, "Try $tries failed: $err Retrying every ${every}ms" + if (limit > 0) " for up to ${limit}ms" else "")
+            lastErr = err
+            if (limit > 0 && took >= limit) {
+                if (s.onTimeout == OnTimeout.STOP) throw StepError("Step $num: gave up after $tries tries in ${took}ms. $err")
+                RunLog.add(RunLog.Kind.WAIT, "Gave up after $tries tries in ${took}ms; continuing")
+                return
+            }
+            sleep(if (limit > 0) minOf(every, (limit - took).coerceAtLeast(1)) else every)
+        }
+    }
+
+    private suspend fun pasteText(s: Step.PasteText, num: String) {
         val t = text(s.text)
         when (s.mode) {
             PasteMode.COPY -> setClipboard(t)
-            PasteMode.SET_TEXT -> {
-                val a11y = com.danielthemaniel.tapdroid.overlay.TextAccessibilityService.instance
-                    ?: throw StepError("Turn on \"TapDroid text fill\" in Accessibility settings for Set field text")
-                val err = withContext(Dispatchers.Main) { a11y.setText(t, s.append, displayId) }
-                if (err != null) throw StepError(err)
-            }
+            PasteMode.SET_TEXT -> setFieldText(s, t, num)
             PasteMode.PASTE -> { setClipboard(t); pasteKey(s.ctrlV) }
             PasteMode.TYPE -> {
                 // `input text` only handles plain ASCII; anything else goes through the clipboard.

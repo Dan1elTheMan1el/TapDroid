@@ -200,6 +200,11 @@ sealed class Step {
         val ctrlV: Boolean = false,
         /** Set field text mode: add to the end of what's already in the field. */
         val append: Boolean = false,
+        /** Set field text mode: when no field takes the text yet, try again every [retryMs] until [timeoutMs] (0 = no limit). */
+        val retry: Boolean = false,
+        val retryMs: String = "250",
+        val timeoutMs: String = "5000",
+        val onTimeout: OnTimeout = OnTimeout.STOP,
     ) : Step()
 
     @Serializable @SerialName("repeat")

@@ -2,6 +2,11 @@
 
 Versions up to 0.5.1 were released as **Tapline** (package `com.tapline`).
 
+## 0.10.3
+- Set field text can retry: try every x ms, give up after a time limit, then stop the macro or continue.
+- Fix: a stopped macro could still start its next tap, and a tap, swipe or gesture cut short could leave the finger pressed down.
+- Fix: starting a macro right after stopping one no longer lets the two runs overlap.
+
 ## 0.10.2
 - Fix: if the Shizuku helper process was restarted (for example killed by Android while idle), the virtual display died with it but TapDroid kept sending taps to it, so taps silently stopped working. TapDroid now notices (helper restart or display removed), closes the display cleanly and tells you.
 - A run aimed at a virtual display that's gone now stops with a clear error instead of tapping nothing.

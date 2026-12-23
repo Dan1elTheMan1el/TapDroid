@@ -67,6 +67,13 @@ fun StepEditorDialog(macroId: String, step: Step, fctx: FormulaContext, labels: 
                             ChipRow(PasteMode.entries, step.mode, { it.label }) { update(step.copy(mode = it)) }
                             if (step.mode == PasteMode.SET_TEXT) {
                                 SwitchRow("Add to existing text", step.append, sub = "Off: replaces what's in the field") { update(step.copy(append = it)) }
+                                SwitchRow("Retry if it fails", step.retry, sub = "Keeps trying until a text field is focused and takes the text") { update(step.copy(retry = it)) }
+                                if (step.retry) {
+                                    DynField("Try every (ms)", step.retryMs) { update(step.copy(retryMs = it)) }
+                                    DynField("Give up after (ms, 0 = never)", step.timeoutMs) { update(step.copy(timeoutMs = it)) }
+                                    SectionLabel("If it never works")
+                                    ChipRow(OnTimeout.entries, step.onTimeout, { if (it == OnTimeout.STOP) "Stop macro" else "Continue" }) { update(step.copy(onTimeout = it)) }
+                                }
                                 val tick = resumeTick.intValue
                                 val on = remember(tick) { com.danielthemaniel.tapdroid.overlay.TextAccessibilityService.isEnabled(ctx) }
                                 if (!on) {

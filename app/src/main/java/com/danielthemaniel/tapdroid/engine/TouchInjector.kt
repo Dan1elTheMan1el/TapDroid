@@ -4,7 +4,9 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import com.danielthemaniel.tapdroid.model.Stroke
 import com.danielthemaniel.tapdroid.shell.IShellService
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlin.math.max
 import kotlin.math.roundToLong
 
@@ -50,13 +52,34 @@ class TouchInjector(private val svc: IShellService, private val display: () -> I
 
     private fun p(x: Float, y: Float) = "(${x.toInt()}, ${y.toInt()})"
 
+    /**
+     * If [block] is cut short (macro stopped, error) while a finger is down, cancels the touch so the
+     * finger isn't left pressed on the screen.
+     */
+    private inline fun lifting(down: Long, block: () -> Unit) {
+        var done = false
+        try { block(); done = true } finally {
+            if (!done) try {
+                val t = now()
+                val ids = intArrayOf(0)
+                val zero = floatArrayOf(0f)
+                if (lastDisplay == 0) svc.injectTouch(MotionEvent.ACTION_CANCEL, down, t, ids, zero, zero)
+                else svc.injectTouchOn(lastDisplay, MotionEvent.ACTION_CANCEL, down, t, ids, zero, zero)
+            } catch (_: Exception) {}
+        }
+    }
+
     suspend fun tap(x: Float, y: Float, holdMs: Long) {
         resetStats()
         val down = now()
         val ids = intArrayOf(0)
-        send(MotionEvent.ACTION_DOWN, down, ids, floatArrayOf(x), floatArrayOf(y))
-        delay(max(holdMs, 10))
-        send(MotionEvent.ACTION_UP, down, ids, floatArrayOf(x), floatArrayOf(y))
+        // Never put a finger down for a run that has already been stopped.
+        currentCoroutineContext().ensureActive()
+        lifting(down) {
+            send(MotionEvent.ACTION_DOWN, down, ids, floatArrayOf(x), floatArrayOf(y))
+            delay(max(holdMs, 10))
+            send(MotionEvent.ACTION_UP, down, ids, floatArrayOf(x), floatArrayOf(y))
+        }
         RunLog.add(RunLog.Kind.TOUCH, "Tap ${p(x, y)} held ${now() - down}ms (asked $holdMs) | ${stats()}")
     }
 
@@ -64,6 +87,8 @@ class TouchInjector(private val svc: IShellService, private val display: () -> I
         resetStats()
         val down = now()
         val ids = intArrayOf(0)
+        currentCoroutineContext().ensureActive()
+        lifting(down) {
         send(MotionEvent.ACTION_DOWN, down, ids, floatArrayOf(x1), floatArrayOf(y1))
         val steps = max(2, (durationMs / 8).toInt())
         val start = now()
@@ -75,6 +100,7 @@ class TouchInjector(private val svc: IShellService, private val display: () -> I
             send(MotionEvent.ACTION_MOVE, down, ids, floatArrayOf(x1 + (x2 - x1) * f), floatArrayOf(y1 + (y2 - y1) * f))
         }
         send(MotionEvent.ACTION_UP, down, ids, floatArrayOf(x2), floatArrayOf(y2))
+        }
         RunLog.add(RunLog.Kind.TOUCH, "Swipe ${p(x1, y1)} to ${p(x2, y2)} took ${now() - down}ms (asked $durationMs) | ${stats()}")
     }
 
@@ -108,6 +134,8 @@ class TouchInjector(private val svc: IShellService, private val display: () -> I
             val v = active.values.toList()
             return Triple(IntArray(v.size) { v[it].id }, FloatArray(v.size) { v[it].x }, FloatArray(v.size) { v[it].y })
         }
+        currentCoroutineContext().ensureActive()
+        try {
         for (e in events) {
             val due = start + e.t.roundToLong()
             val wait = due - now()
@@ -142,6 +170,14 @@ class TouchInjector(private val svc: IShellService, private val display: () -> I
                     active.remove(e.stroke)
                 }
             }
+        }
+        } finally {
+            // Cut short with fingers down: cancel the whole touch.
+            if (active.isNotEmpty()) try {
+                val (ids, xs, ys) = arrays()
+                if (lastDisplay == 0) svc.injectTouch(MotionEvent.ACTION_CANCEL, downTime, now(), ids, xs, ys)
+                else svc.injectTouchOn(lastDisplay, MotionEvent.ACTION_CANCEL, downTime, now(), ids, xs, ys)
+            } catch (_: Exception) {}
         }
         val first = strokes.firstOrNull()?.points?.firstOrNull()
         RunLog.add(
