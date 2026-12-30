@@ -72,7 +72,7 @@ fun StepEditorDialog(macroId: String, step: Step, fctx: FormulaContext, labels: 
                                     DynField("Try every (ms)", step.retryMs) { update(step.copy(retryMs = it)) }
                                     DynField("Give up after (ms, 0 = never)", step.timeoutMs) { update(step.copy(timeoutMs = it)) }
                                     SectionLabel("If it never works")
-                                    ChipRow(OnTimeout.entries, step.onTimeout, { if (it == OnTimeout.STOP) "Stop macro" else "Continue" }) { update(step.copy(onTimeout = it)) }
+                                    TimeoutChoice(step.onTimeout, step.timeoutLabel, labels) { o, l -> update(step.copy(onTimeout = o, timeoutLabel = l)) }
                                 }
                                 val tick = resumeTick.intValue
                                 val on = remember(tick) { com.danielthemaniel.tapdroid.overlay.TextAccessibilityService.isEnabled(ctx) }
@@ -130,7 +130,7 @@ fun StepEditorDialog(macroId: String, step: Step, fctx: FormulaContext, labels: 
                             DynField("Timeout (ms, 0 = wait forever)", step.timeoutMs) { update(step.copy(timeoutMs = it)) }
                             if (step.timeoutMs.trim() != "0") {
                                 Text("On timeout")
-                                ChipRow(OnTimeout.entries, step.onTimeout, { it.label }) { update(step.copy(onTimeout = it)) }
+                                TimeoutChoice(step.onTimeout, step.timeoutLabel, labels) { o, l -> update(step.copy(onTimeout = o, timeoutLabel = l)) }
                             }
                             DynField("Check every (ms)", step.pollMs) { update(step.copy(pollMs = it)) }
                             if (step.condition !is Condition.Expr) {
@@ -171,7 +171,7 @@ fun StepEditorDialog(macroId: String, step: Step, fctx: FormulaContext, labels: 
                             DynField("Timeout (ms, 0 = wait forever)", step.timeoutMs) { update(step.copy(timeoutMs = it)) }
                             if (step.timeoutMs.trim() != "0") {
                                 Text("On timeout")
-                                ChipRow(OnTimeout.entries, step.onTimeout, { it.label }) { update(step.copy(onTimeout = it)) }
+                                TimeoutChoice(step.onTimeout, step.timeoutLabel, labels) { o, l -> update(step.copy(onTimeout = o, timeoutLabel = l)) }
                             }
                             Hint("The floating button shows \"Waiting for your tap\". Taps on the button itself are ignored. Saved as a point: use \$tap, \$tap.x, \$tap.y.")
                         }
@@ -217,13 +217,7 @@ fun StepEditorDialog(macroId: String, step: Step, fctx: FormulaContext, labels: 
                             Hint("Go to label steps jump here, from anywhere in the macro.")
                         }
                         is Step.GoTo -> {
-                            DynTextField("Label", step.label) { update(step.copy(label = it)) }
-                            if (labels.isNotEmpty()) {
-                                ChipRow(labels.distinct(), step.label, { it }) { update(step.copy(label = it)) }
-                            } else Hint("Add a Label step first.")
-                            if (!Expr_hasDynamic(step.label) && step.label.isNotBlank() && step.label !in labels) {
-                                Text("No label named \"${step.label}\" yet", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                            }
+                            LabelPicker(step.label, labels) { update(step.copy(label = it)) }
                             Hint("Jumping into a repeat or if block starts inside it. Use {formula} in the name to pick a label at run time.")
                         }
                         is Step.LaunchApp -> AppPickerField(step) { pkg, label -> update(step.copy(packageName = pkg, label = label)) }
@@ -523,4 +517,24 @@ private fun AppPickerField(step: Step.LaunchApp, onPick: (String, String) -> Uni
             }
         }
     }
+}
+
+/** Label name field with the existing labels as chips. */
+@Composable
+private fun LabelPicker(label: String, labels: List<String>, onChange: (String) -> Unit) {
+    DynTextField("Label", label) { onChange(it) }
+    if (labels.isNotEmpty()) ChipRow(labels.distinct(), label, { it }) { onChange(it) }
+    else Hint("Add a Label step first.")
+    if (!Expr_hasDynamic(label) && label.isNotBlank() && label !in labels) {
+        Text("No label named \"$label\" yet", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** What to do when a step times out; Go to label also asks which one. */
+@Composable
+private fun TimeoutChoice(value: OnTimeout, label: String, labels: List<String>, onChange: (OnTimeout, String) -> Unit) {
+    ChipRow(OnTimeout.entries, value, { it.label }) { o ->
+        onChange(o, if (o == OnTimeout.GOTO && label.isBlank()) labels.firstOrNull().orEmpty() else label)
+    }
+    if (value == OnTimeout.GOTO) LabelPicker(label, labels) { onChange(value, it) }
 }

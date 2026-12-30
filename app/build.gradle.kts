@@ -15,8 +15,8 @@ android {
         applicationId = "com.danielthemaniel.tapdroid"
         minSdk = 30
         targetSdk = 35
-        versionCode = 25
-        versionName = "0.10.3"
+        versionCode = 26
+        versionName = "0.10.4"
         ndk { abiFilters += listOf("arm64-v8a") }
         // GitHub "owner/repo" whose releases the in-app updater checks
         buildConfigField("String", "UPDATE_REPO", "\"Dan1elTheMan1el/TapDroid\"")

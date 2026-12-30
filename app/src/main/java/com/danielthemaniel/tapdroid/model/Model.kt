@@ -94,7 +94,7 @@ enum class SearchMode(val label: String) {
     AREA("Only that area"), EXPANDED("Area enlarged"), FULL("Entire screen")
 }
 
-enum class OnTimeout(val label: String) { STOP("Stop macro"), CONTINUE("Continue") }
+enum class OnTimeout(val label: String) { STOP("Stop macro"), CONTINUE("Continue"), GOTO("Go to label") }
 
 enum class SysKey(val label: String, val code: Int) {
     BACK("Back", 4), HOME("Home", 3), RECENTS("Recents", 187)
@@ -205,6 +205,8 @@ sealed class Step {
         val retryMs: String = "250",
         val timeoutMs: String = "5000",
         val onTimeout: OnTimeout = OnTimeout.STOP,
+        /** Where to go for [OnTimeout.GOTO] (template, like Go to label). */
+        val timeoutLabel: String = "",
     ) : Step()
 
     @Serializable @SerialName("repeat")
@@ -250,6 +252,8 @@ sealed class Step {
         val condition: Condition = Condition.Image(),
         val timeoutMs: String = "0",
         val onTimeout: OnTimeout = OnTimeout.STOP,
+        /** Where to go for [OnTimeout.GOTO] (template, like Go to label). */
+        val timeoutLabel: String = "",
         val pollMs: String = "400",
         /** Image/text must keep matching this long before it counts (0 = off). */
         val stableMs: String = "0",
@@ -321,6 +325,8 @@ sealed class Step {
         val block: Boolean = false,
         val timeoutMs: String = "0",
         val onTimeout: OnTimeout = OnTimeout.STOP,
+        /** Where to go for [OnTimeout.GOTO] (template, like Go to label). */
+        val timeoutLabel: String = "",
     ) : Step()
 
     @Serializable @SerialName("label")
@@ -394,7 +400,8 @@ sealed class Step {
 
     fun summary(): String = when (this) {
         is Group -> "Group, ${children.countAll()} steps" + if (collapsed) " (collapsed)" else ""
-        is PasteText -> text.replace('\n', ' ').ifBlank { "(empty)" }
+        is PasteText -> text.replace('\n', ' ').ifBlank { "(empty)" } +
+            (if (mode == PasteMode.SET_TEXT && retry && timeoutMs.trim() != "0") gotoLabel(onTimeout, timeoutLabel) else "")
         is Repeat -> (if (count.trim().toIntOrNull() == null) "$count times, " else "") + "${children.size} steps inside"
         is Tap -> target.label()
         is LongPress -> "${target.label()} for ${durationMs}ms"
@@ -406,7 +413,7 @@ sealed class Step {
         is WaitTime -> if (maxMs.trim() != "0" && maxMs.isNotBlank()) "$ms to $maxMs ms" else "$ms ms"
         is WaitFor -> buildString {
             append(condition.label()); append(condition.whereLabel())
-            append(if (timeoutMs.trim() != "0") ", timeout $timeoutMs ms" else ", no timeout")
+            append(if (timeoutMs.trim() != "0") ", timeout $timeoutMs ms" + gotoLabel(onTimeout, timeoutLabel) else ", no timeout")
             if (stableMs.trim() != "0" && stableMs.isNotBlank()) append(", stable $stableMs ms")
             appendSaves(condition)
         }
@@ -432,7 +439,7 @@ sealed class Step {
         is RandomPoint -> "${varSource(name)} in ${area ?: "(no area)"}"
         is CompareText -> "\"$a\" vs \"$b\" -> ${varSource(saveVar)}"
         is CaptureTap -> "next tap -> ${varSource(saveVar)}" + (if (block) ", blocked" else "") +
-            (if (timeoutMs.trim() != "0") ", timeout $timeoutMs ms" else "")
+            (if (timeoutMs.trim() != "0") ", timeout $timeoutMs ms" + gotoLabel(onTimeout, timeoutLabel) else "")
         is ReadText -> buildString {
             append(area?.let { "area $it" } ?: "entire screen")
             if (pattern.isNotBlank()) append(", /$pattern/")
@@ -614,6 +621,9 @@ fun List<Step>.walk(): Sequence<Step> = sequence {
 
 fun Step.containsLabel(name: String): Boolean =
     (this is Step.Label && this.name == name) || childLists().any { l -> l.any { it.containsLabel(name) } }
+
+private fun gotoLabel(o: OnTimeout, label: String) =
+    if (o == OnTimeout.GOTO) ", then go to ${label.ifBlank { "(no label)" }}" else ""
 
 /** Ids of the action blocks these steps run directly. */
 fun List<Step>.blockIds(): Set<String> = walk().filterIsInstance<Step.CallBlock>().map { it.blockId }.filter { it.isNotBlank() }.toSet()

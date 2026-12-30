@@ -440,6 +440,20 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
         RunLog.add(RunLog.Kind.INFO, "Block \"${block.name}\" done" + if (outLog.isEmpty()) "" else ": " + outLog.joinToString())
     }
 
+    /** Does what the step says to do when it times out. Returns only for Continue. */
+    private fun onTimedOut(action: OnTimeout, label: String, num: String, stop: () -> Exception) {
+        when (action) {
+            OnTimeout.STOP -> throw stop()
+            OnTimeout.CONTINUE -> RunLog.add(RunLog.Kind.WAIT, "Step $num timed out; continuing")
+            OnTimeout.GOTO -> {
+                val l = text(label).trim()
+                if (l.isEmpty()) throw StepError("Step $num timed out, but no label is set to go to")
+                RunLog.add(RunLog.Kind.WAIT, "Step $num timed out; going to \"$l\"")
+                throw GotoSignal(l)
+            }
+        }
+    }
+
     private suspend fun exec(step: Step, touch: TouchInjector, num: String, enter: String?) {
         when (step) {
             is Step.Group -> runList(step.children, touch, "$num.", enter)
@@ -497,9 +511,7 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
             }
             is Step.WaitFor -> {
                 val r = waitFor(step.condition, long(step.timeoutMs), long(step.pollMs), once = false, stableMs = long(step.stableMs))
-                if (r == null && step.onTimeout == OnTimeout.STOP) {
-                    throw StopSignal("Timed out at step $num (${step.title()})")
-                }
+                if (r == null) onTimedOut(step.onTimeout, step.timeoutLabel, num) { StopSignal("Timed out at step $num (${step.title()})") }
             }
             is Step.VarOp -> {
                 varOp(step)
@@ -517,7 +529,7 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
                 setLabel("$num Waiting for your tap")
                 val p = if (t > 0) kotlinx.coroutines.withTimeoutOrNull(t) { hook(step.block) } else hook(step.block)
                 if (p == null) {
-                    if (step.onTimeout == OnTimeout.STOP) throw StopSignal("No tap within ${t} ms (step $num)")
+                    onTimedOut(step.onTimeout, step.timeoutLabel, num) { StopSignal("No tap within ${t} ms (step $num)") }
                 } else {
                     RunLog.add(RunLog.Kind.CHECK, "Captured tap at (${p.x}, ${p.y})")
                     save(step.saveVar, Value.Point(p.x.toDouble(), p.y.toDouble()))
@@ -656,8 +668,7 @@ class MacroRunner(private val ctx: Context, private val scope: CoroutineScope) {
             if (err != lastErr) RunLog.add(RunLog.Kind.WAIT, "Try $tries failed: $err Retrying every ${every}ms" + if (limit > 0) " for up to ${limit}ms" else "")
             lastErr = err
             if (limit > 0 && took >= limit) {
-                if (s.onTimeout == OnTimeout.STOP) throw StepError("Step $num: gave up after $tries tries in ${took}ms. $err")
-                RunLog.add(RunLog.Kind.WAIT, "Gave up after $tries tries in ${took}ms; continuing")
+                onTimedOut(s.onTimeout, s.timeoutLabel, num) { StepError("Step $num: gave up after $tries tries in ${took}ms. $err") }
                 return
             }
             sleep(if (limit > 0) minOf(every, (limit - took).coerceAtLeast(1)) else every)

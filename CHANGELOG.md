@@ -2,6 +2,9 @@
 
 Versions up to 0.5.1 were released as **Tapline** (package `com.tapline`).
 
+## 0.10.4
+- Timeouts can go to a label: Wait for, Capture tap and Set field text (retry) now offer Stop macro, Continue or Go to label.
+
 ## 0.10.3
 - Set field text can retry: try every x ms, give up after a time limit, then stop the macro or continue.
 - Fix: a stopped macro could still start its next tap, and a tap, swipe or gesture cut short could leave the finger pressed down.
